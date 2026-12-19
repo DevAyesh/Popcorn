@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -5 345 90" role="img" aria-labelledby="title">
+  <title id="title">Popcorn Signature Wordmark</title>
+  <desc>Original editable monoline wordmark. Each letter is a separate drawable path; transforms provide optical separation.</desc>
+  <g fill="none" stroke="#101011" stroke-width="13.3" stroke-linecap="round" stroke-linejoin="round">
+    <path id="p-capital" d="M8 55 V4 H26 C52 4 52 36 26 36 H9" />
+    <path id="o-first" transform="translate(5.5)" d="M74 19 C49 19 49 56 74 56 C99 56 99 19 74 19" />
+    <path id="p-lower" transform="translate(8)" d="M107 75 V20 M107 38 C107 13 144 13 144 38 C144 62 107 62 107 38" />
+    <path id="c" transform="translate(13)" d="M187 24 C174 11 154 23 158 42 Q164 64 187 51" />
+    <path id="o-second" transform="translate(15.5)" d="M219 19 C194 19 194 56 219 56 C244 56 244 19 219 19" />
+    <path id="r" transform="translate(17)" d="M252 55 V20 M252 37 Q254 19 271 19" />
+    <path id="n" transform="translate(20)" d="M284 55 V20 M284 36 C284 15 316 12 316 35 V55" />
+  </g>
+</svg>

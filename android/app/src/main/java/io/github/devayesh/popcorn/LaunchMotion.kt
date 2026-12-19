@@ -5,8 +5,10 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.content.Context
 import android.content.res.Resources
 import android.os.Build
+import android.provider.Settings
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import androidx.annotation.RequiresApi
@@ -24,18 +26,27 @@ internal fun configureCinemaLaunch(
     preference: String,
     fresh: Boolean,
     motionAllowed: Boolean = true,
+    signatureHandoff: Boolean = false,
 ) {
     val splash = activity.installSplashScreen()
     // installSplashScreen applies the system-selected post theme before our persisted preference.
     activity.setTheme(if (light) R.style.PopcornLightTheme else R.style.PopcornDarkTheme)
 
     if (Build.VERSION.SDK_INT >= 31) {
-        if (fresh && motionAllowed && ValueAnimator.areAnimatorsEnabled()) {
+        if (fresh && signatureHandoff) {
+            // The library is already drawing the same bucket. Remove Android's
+            // copy at the real first-frame handoff instead of crossfading two logos.
+            splash.setOnExitAnimationListener { it.remove() }
+        } else if (fresh && motionAllowed && cinemaSignatureMotionEnabled(activity)) {
             addNativeExit(activity, splash)
         }
         updateNativeStartingTheme(activity, light, preference)
     }
 }
+
+internal fun cinemaSignatureMotionEnabled(context: Context): Boolean =
+    if (Build.VERSION.SDK_INT >= 26) ValueAnimator.areAnimatorsEnabled()
+    else Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
 
 @RequiresApi(31)
 private fun updateNativeStartingTheme(activity: Activity, light: Boolean, preference: String) {
