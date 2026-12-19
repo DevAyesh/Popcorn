@@ -1,11 +1,12 @@
 <resources>
     <string name="app_name">Popcorn</string>
-    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+    <style name="PopcornDarkBase" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#101011</item>
         <item name="android:colorAccent">#E53946</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+    <style name="AppTheme" parent="PopcornDarkBase" />
     <style name="PopcornLightTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#F5F5F4</item>

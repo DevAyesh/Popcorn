@@ -83,3 +83,9 @@ library and settings in light and dark mode before delivery.
 
 Tab content slides briefly and video cards compress on press. Both effects follow
 Android's animator setting and are skipped when animations are disabled.
+
+On Android 12 and newer, the standard system splash scales the Popcorn logo
+slightly as it fades into the library. Older Android versions reveal the
+logo in the library header instead. These effects run only at a fresh launch
+and are skipped with animations off. The emulator slows the launch just
+for the screenshot capture, then checks a cold launch with animation off.

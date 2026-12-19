@@ -1,0 +1,6 @@
+<resources>
+    <style name="AppTheme" parent="PopcornDarkBase">
+        <item name="android:windowSplashScreenBackground">#101011</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/popcorn_logo</item>
+    </style>
+</resources>

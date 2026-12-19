@@ -72,7 +72,7 @@ internal class PopcornUi(private val context: Context, val palette: Palette) {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
-    private fun motionEnabled(): Boolean =
+    fun motionEnabled(): Boolean =
         if (Build.VERSION.SDK_INT >= 26) ValueAnimator.areAnimatorsEnabled()
         else Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
 

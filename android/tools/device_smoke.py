@@ -94,8 +94,14 @@ try:
             adb("shell", "restorecon", "-R", real_dir)
     adb("shell", "ls", "-la", "/sdcard/Download/PopcornQA")
     adb("install", "-r", "app/build/outputs/apk/debug/app-debug.apk")
+    # Slow only the evidence capture so ADB can catch the brief exit.
+    adb("shell", "settings", "put", "global", "animator_duration_scale", "8")
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    shot("00-launch-early")
+    time.sleep(0.28)
+    shot("00-launch-reveal")
     click("Choose folder")
+    adb("shell", "settings", "put", "global", "animator_duration_scale", "1")
     folder = find(("PopcornQA",), seconds=5)
     if folder is None:
         roots = find(("Show roots", "Open navigation drawer"), seconds=6)
@@ -157,7 +163,12 @@ try:
     must("Night Shift S01E02.mp4")
     click("Cancel")
     movies("10-movies-reduced-motion")
-    print("Verified folder picker, dock-only navigation, card details, playback, resume, both themes, "
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    must("Home tab")
+    must("Continue watching")
+    shot("11-relaunch-reduced-motion")
+    print("Verified startup, folder picker, dock-only navigation, card details, playback, resume, both themes, "
           "and navigation with animations disabled.")
 except Exception as exc:
     print(exc, file=sys.stderr)

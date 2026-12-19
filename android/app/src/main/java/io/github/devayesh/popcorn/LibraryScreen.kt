@@ -54,6 +54,14 @@ internal class LibraryScreen(
         elevation = dp(8).toFloat()
     }
     val view = FrameLayout(context).apply { background = ui.ambient() }
+    private val brand = ui.row().apply {
+        setPadding(dp(16), dp(6), dp(16), dp(6))
+        addView(ImageView(context).apply {
+            setImageResource(R.drawable.popcorn_logo)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(dp(36), dp(36)))
+        addView(ui.label("Popcorn", 29, heading = true), LinearLayout.LayoutParams(0, -2, 1f))
+    }
     var page = initialPage
         private set
     var query = startQuery
@@ -87,15 +95,7 @@ internal class LibraryScreen(
 
     init {
         content.isFocusableInTouchMode = true
-        content.addView(ui.row().apply {
-            setPadding(dp(16), dp(6), dp(16), dp(6))
-            addView(ImageView(context).apply {
-                setImageResource(R.drawable.popcorn_logo)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(36), dp(36)))
-            addView(ui.label("Popcorn", 29, heading = true), LinearLayout.LayoutParams(0, -2, 1f))
-
-        })
+        content.addView(brand)
         content.addView(search, LinearLayout.LayoutParams(-1, dp(48)).apply {
             setMargins(dp(16), 0, dp(16), dp(8))
         })
@@ -122,6 +122,13 @@ internal class LibraryScreen(
             .apply { bottomMargin = dp(12) })
         content.requestFocus()
         renderPage()
+    }
+
+    fun revealBrand() {
+        brand.alpha = .60f
+        brand.translationY = -dp(8).toFloat()
+        brand.animate().alpha(1f).translationY(0f).setDuration(280)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
     }
 
     fun back(): Boolean {
