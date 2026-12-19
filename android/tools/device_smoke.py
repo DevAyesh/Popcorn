@@ -732,11 +732,15 @@ def display_pass():
 def recovery_pass():
     # Deliberately malformed local video, confined to this emulator's disposable QA directory.
     push_media({"Broken Format.mp4": b"Not a video. Android QA fixture.\n"})
+    # Wait for an unambiguous Settings destination before tapping its refresh
+    # button; the outgoing page also has a control named Refresh library.
     click("Settings tab")
+    must("Appearance")
+    must("2 movies · 1 episodes")
     tap(scroll_find("Refresh library"))
-    # This is the real refresh stage, not a synthetic flag. Inspect the image to confirm
-    # whether scanning was still in progress on this runner.
+    # Keep this frame as a candidate, not proof of an in-flight scan.
     shot("after-18-refresh-capture-candidate")
+    must("3 movies · 1 episodes", seconds=22)
     click("Movies tab")
     click("Broken Format, Movie", "Broken Format", prefix=True)
     click("Play")
@@ -997,10 +1001,10 @@ def main():
         metadata_pass()
         player_pass()
         follow_system_pass()
-        display_pass()
         recovery_pass()
         if args.signature_motion:
             signature_motion_pass()
+        display_pass()
         clean_install_empty()
     except Exception as error:
         record_result("not_captured", "Suite interrupted", str(error))
