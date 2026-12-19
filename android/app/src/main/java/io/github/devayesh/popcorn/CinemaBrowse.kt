@@ -217,7 +217,7 @@ internal fun CinemaBrowse(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = maxWidth.value
         val columns = when {
-            width < 354f || (width < 510f && fontScale >= 1.35f) -> 2
+            width < 365f || (width < 510f && fontScale >= 1.30f) -> 2
             width < 600f -> 3
             else -> ((width - 36f) / if (fontScale >= 1.5f) 156f else 132f).toInt().coerceIn(3, 7)
         }
@@ -321,7 +321,8 @@ private fun BrowsePoster(
         watched -> "Watched"
         position > 0 && duration > position -> "${(duration - position + 59_999) / 60_000} min left"
         position > 0 -> "Resume"
-        else -> listOfNotNull(metadata?.year?.takeIf(String::isNotBlank), score).joinToString(" · ").ifBlank { kind }
+        else -> listOfNotNull(metadata?.year?.takeIf(String::isNotBlank), score?.replace("TMDB ", "TMDB\u00a0"))
+            .joinToString(" · ").ifBlank { kind }
     }
     val accessibility = listOfNotNull(
         if (tile.series != null) tile.title else film.title, kind,

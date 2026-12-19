@@ -209,6 +209,8 @@ def baseline_pass(path):
     choose_media_folder()
     settings_mode("Dark")
     click("Home tab")
+    must("Details")
+    time.sleep(0.6)
     shot("before-06-home-dark")
     click("Movies tab")
     must("Coastal Signal, Movie", prefix=True)
@@ -684,7 +686,10 @@ def assert_navigation_bounds(density):
 
 def display_pass():
     profiles = [
+        ("narrow-phone-font200", "640x1280", 320, 0, "2.00"),
         ("compact-phone", "720x1280", 320, 0, "1.00"),
+        ("phone-font150", "786x1700", 320, 0, "1.50"),
+        ("compact-tablet", "900x1350", 240, 0, "1.00"),
         ("large-phone-font135", "1080x2400", 360, 0, "1.35"),
         ("tablet-portrait", "1280x1600", 240, 0, "1.00"),
         ("phone-landscape", "1080x2400", 440, 1, "1.00"),

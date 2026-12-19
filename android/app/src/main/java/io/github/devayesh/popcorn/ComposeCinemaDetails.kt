@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -224,6 +225,7 @@ internal fun ComposeCinemaDetails(
                                 TmdbQuery.imdbId(id)?.let { imdb ->
                                     OutlinedButton(
                                         onClick = { openCinemaLink(context, "https://www.imdb.com/title/$imdb/") },
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onPrimaryContainer),
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(10.dp),
                                     ) { Text("View on IMDb") }
@@ -301,7 +303,7 @@ internal fun ComposeCinemaDetails(
                                             Icon(painterResource(R.drawable.cinema_info), contentDescription = null)
                                             Text("File information", modifier = Modifier.weight(1f),
                                                 style = MaterialTheme.typography.titleSmall)
-                                            Text(if (fileOpen) "Hide" else "Show", color = colors.primary,
+                                            Text(if (fileOpen) "Hide" else "Show", color = colors.onPrimaryContainer,
                                                 style = MaterialTheme.typography.labelLarge)
                                         }
                                         AnimatedVisibility(visible = fileOpen) {
@@ -397,7 +399,7 @@ private fun DetailSeasonTabs(seasons: List<Int?>, activeIndex: Int, onSelect: (I
                 ) {
                     Text(
                         season?.let { "Season $it" } ?: "Other episodes",
-                        color = if (active) colors.primary else colors.onSurfaceVariant,
+                        color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                     )
                 }
