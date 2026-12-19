@@ -3,13 +3,8 @@ package io.github.devayesh.popcorn
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.RadialGradient
-import android.graphics.Shader
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
@@ -28,104 +23,40 @@ import androidx.core.graphics.ColorUtils
 internal data class Palette(
     val velvet: Int, val curtain: Int, val seat: Int, val butter: Int, val kernel: Int,
     val smoke: Int, val dim: Int, val marquee: Int, val success: Int, val danger: Int
-)
+) {
+    val background get() = velvet
+    val surface get() = curtain
+    val elevated get() = seat
+    val selectedSurface get() = ColorUtils.blendARGB(curtain, butter, .11f)
+    val primaryText get() = kernel
+    val secondaryText get() = smoke
+    val disabledText get() = dim
+    val accent get() = butter
+    // Brand red remains unchanged; use readable variants for small text and filled actions.
+    val accentText get() = if (ColorUtils.calculateLuminance(background) < .5) 0xFFFF838A.toInt() else 0xFFA71728.toInt()
+    val actionFill get() = if (ColorUtils.calculateLuminance(background) < .5) 0xFFBF2634.toInt() else butter
+    val onAccent get() = Color.WHITE
+    val border get() = ColorUtils.blendARGB(curtain, kernel, .17f)
+    val divider get() = ColorUtils.blendARGB(curtain, kernel, .11f)
+    val progress get() = butter
+    val warning get() = if (ColorUtils.calculateLuminance(background) < .5) marquee else 0xFF715209.toInt()
+    val artScrim get() = 0xCC101011.toInt()
+    val onArt get() = 0xFFF0EEE9.toInt()
+    val playerControl get() = 0xEE101011.toInt()
+}
 
 internal class PopcornUi(private val context: Context, val palette: Palette) {
     val dp = { n: Int -> (n * context.resources.displayMetrics.density + .5f).toInt() }
     fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     fun row() = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-    fun label(value: String, size: Int, color: Int = palette.kernel, heading: Boolean = false) =
+    fun label(value: String, size: Int, color: Int = palette.primaryText, heading: Boolean = false) =
         TextView(context).apply {
             text = value
             textSize = size.toFloat()
             setTextColor(color)
-            if (heading) typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            typeface = Typeface.create(if (heading) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+            setLineSpacing(dp(2).toFloat(), 1f)
         }
-
-    private val light = palette == PopcornTokens.light
-    private fun alpha(color: Int, opacity: Int) = ColorUtils.setAlphaComponent(color, opacity)
-    private fun mix(color: Int, tint: Int, amount: Float) = ColorUtils.blendARGB(color, tint, amount)
-
-    fun ambient(): Drawable {
-        val pearl = mix(palette.velvet, palette.butter, .065f)
-        val glow = mix(palette.velvet, palette.marquee, if (light) .028f else .045f)
-        return GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(pearl, palette.velvet, glow))
-    }
-
-    // This frost is a translucent surface with a thin highlight, not live GPU blur.
-    fun glass(radius: Int, dense: Boolean = false): GradientDrawable {
-        val bright = if (light) Color.WHITE else mix(palette.curtain, palette.kernel, .10f)
-        val bottom = if (light) mix(Color.WHITE, palette.seat, .35f) else palette.curtain
-        return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(
-            alpha(bright, if (dense) 252 else 228),
-            alpha(bottom, if (dense) 245 else 207)
-        )).apply {
-            cornerRadius = dp(radius).toFloat()
-            setStroke(dp(1), alpha(if (light) Color.WHITE else palette.kernel, if (light) 220 else 49))
-        }
-    }
-
-    fun icon(@androidx.annotation.DrawableRes resource: Int, color: Int = palette.kernel) =
-        ImageView(context).apply {
-            setImageResource(resource)
-            imageTintList = ColorStateList.valueOf(color)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-
-    fun motionEnabled(): Boolean =
-        if (Build.VERSION.SDK_INT >= 26) ValueAnimator.areAnimatorsEnabled()
-        else Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
-
-    fun slidePage(view: View, direction: Int) {
-        val enabled = motionEnabled()
-        val trailing = if (view.layoutDirection == View.LAYOUT_DIRECTION_RTL) -1 else 1
-        view.translationX = if (enabled) (dp(16) * direction * trailing).toFloat() else 0f
-        view.alpha = if (enabled) 0.65f else 1f
-        if (enabled) view.animate().translationX(0f).alpha(1f)
-            .setDuration(180).setInterpolator(DecelerateInterpolator()).start()
-    }
-
-    fun motionCard() = object : LinearLayout(context) {
-        override fun drawableStateChanged() {
-            super.drawableStateChanged()
-            // Let View handle taps, scroll cancellation, keyboard, and accessibility.
-            if (!isLaidOut) return
-            val previous = aim
-            aim = if (isPressed && motionEnabled()) 0.965f else 1f
-            if (aim == previous) return
-            animate().cancel()
-            if (motionEnabled()) animate().scaleX(aim).scaleY(aim)
-                .setDuration(if (isPressed) 85 else 145)
-                .setInterpolator(DecelerateInterpolator()).start()
-            else {
-                scaleX = 1f
-                scaleY = 1f
-            }
-        }
-
-        private var aim = 1f
-    }.apply { orientation = LinearLayout.VERTICAL }
-
-    fun dockTab(
-        title: String, shortTitle: String, @androidx.annotation.DrawableRes resource: Int,
-        current: Boolean, action: () -> Unit
-    ) = row().apply {
-        val foregroundColor = if (current) palette.velvet else palette.smoke
-        gravity = Gravity.CENTER
-        minimumHeight = dp(48)
-        isFocusable = true
-        isClickable = true
-        isSelected = current
-        contentDescription = "$title tab"
-        background = ripple(26, if (current) palette.kernel else Color.TRANSPARENT)
-        addView(icon(resource, foregroundColor), LinearLayout.LayoutParams(dp(23), dp(23)))
-        if (current) addView(label(shortTitle, 13, foregroundColor).apply {
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(5) })
-        setOnClickListener { action() }
-    }
 
     fun surface(color: Int, radius: Int, stroke: Int = 0) = GradientDrawable().apply {
         setColor(color)
@@ -134,10 +65,29 @@ internal class PopcornUi(private val context: Context, val palette: Palette) {
     }
 
     fun ripple(radius: Int, color: Int = Color.TRANSPARENT) = RippleDrawable(
-        ColorStateList.valueOf((palette.kernel and 0x00FFFFFF) or 0x33000000),
-        surface(color, radius),
-        surface(Color.WHITE, radius)
+        ColorStateList.valueOf(ColorUtils.setAlphaComponent(palette.kernel, 32)),
+        surface(color, radius), surface(Color.WHITE, radius)
     )
+
+    fun icon(@androidx.annotation.DrawableRes resource: Int, color: Int = palette.kernel) =
+        ImageView(context).apply {
+            setImageResource(resource)
+            imageTintList = ColorStateList.valueOf(color)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+
+    fun iconButton(@androidx.annotation.DrawableRes resource: Int, description: String, action: () -> Unit) =
+        android.widget.ImageButton(context).apply {
+            setImageResource(resource)
+            imageTintList = ColorStateList.valueOf(palette.primaryText)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            minimumHeight = dp(48)
+            minimumWidth = dp(48)
+            background = ripple(12)
+            contentDescription = description
+            setOnClickListener { action() }
+        }
 
     fun button(value: String, primary: Boolean = false, active: Boolean = false, action: () -> Unit) =
         Button(context).apply {
@@ -149,113 +99,126 @@ internal class PopcornUi(private val context: Context, val palette: Palette) {
             minimumHeight = dp(48)
             minWidth = 0
             minimumWidth = 0
-            setPadding(dp(10), 0, dp(10), 0)
+            setPadding(dp(14), dp(7), dp(14), dp(7))
             stateListAnimator = null
-            background = if (primary || active) ripple(24, if (primary) palette.butter else palette.seat)
-                else RippleDrawable(ColorStateList.valueOf(alpha(palette.kernel, 34)), glass(24), surface(Color.WHITE, 24))
-            setTextColor(if (primary) Color.WHITE else palette.kernel)
+            background = ripple(12, if (primary) palette.actionFill else if (active) palette.selectedSurface else palette.elevated)
+            setTextColor(ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(palette.disabledText, if (primary) palette.onAccent else if (active) palette.accentText else palette.kernel)))
             setOnClickListener { action() }
         }
 
-    fun panel(radius: Int = 18) = column().apply {
-        background = glass(radius)
+    fun panel(radius: Int = 14) = column().apply {
+        background = surface(palette.surface, radius)
         setPadding(dp(16), dp(16), dp(16), dp(16))
     }
 
-    fun artwork(
-        title: String, sub: String, hero: Boolean, loadPreview: ((ImageView) -> Unit)? = null,
-        loadPoster: ((ImageView) -> Unit)? = null
-    ) = FrameLayout(context).apply {
-        background = surface(PopcornTokens.dark.velvet, if (hero) 18 else 10)
-        clipToOutline = true
-        addView(ArtworkView(context, title), FrameLayout.LayoutParams(-1, -1))
-        for (load in listOfNotNull(loadPreview, loadPoster)) addView(ImageView(context).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            load(this)
-        }, FrameLayout.LayoutParams(-1, -1))
-        val info = column().apply {
-            setPadding(dp(12), dp(16), dp(12), dp(10))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.TRANSPARENT, 0xDC101011.toInt())
-            )
-            if (hero) addView(label(sub, 12, PopcornTokens.dark.marquee, true))
-            addView(label(title, if (hero) 32 else 20, PopcornTokens.dark.kernel, true).apply {
-                maxLines = if (hero) 2 else 3
-                ellipsize = TextUtils.TruncateAt.END
+    fun divider() = View(context).apply { setBackgroundColor(palette.divider) }
+    fun selectedTab(title: String, resource: Int, filled: Int, current: Boolean, action: () -> Unit) =
+        column().apply {
+            gravity = Gravity.CENTER
+            minimumHeight = dp(58)
+            isFocusable = true
+            isSelected = current
+            contentDescription = "$title tab"
+            val tint = if (current) palette.accentText else palette.secondaryText
+            background = ripple(0, if (current) palette.selectedSurface else palette.surface)
+            addView(icon(if (current) filled else resource, tint), LinearLayout.LayoutParams(dp(22), dp(22)))
+            addView(label(title, 12, tint, current).apply {
+                gravity = Gravity.CENTER
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                maxLines = 2
             })
+            setOnClickListener { action() }
         }
-        addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
+    fun motionEnabled(): Boolean =
+        if (Build.VERSION.SDK_INT >= 26) ValueAnimator.areAnimatorsEnabled()
+        else Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+
+    fun slidePage(view: View, direction: Int) = enter(view, dp(12) * direction * if (view.layoutDirection == View.LAYOUT_DIRECTION_RTL) -1 else 1, 0, 210)
+    fun enter(view: View, dx: Int = 0, dy: Int = dp(12), duration: Long = 300) {
+        view.animate().cancel()
+        if (!motionEnabled()) {
+            view.alpha = 1f
+            view.translationX = 0f
+            view.translationY = 0f
+            return
+        }
+        view.alpha = .55f
+        view.translationX = dx.toFloat()
+        view.translationY = dy.toFloat()
+        view.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(duration)
+            .setInterpolator(DecelerateInterpolator()).start()
     }
+
+    fun motionCard() = object : LinearLayout(context) {
+        private var target = 1f
+        override fun drawableStateChanged() {
+            super.drawableStateChanged()
+            if (!isLaidOut) return
+            val next = if (isPressed && motionEnabled()) .975f else 1f
+            if (next == target) return
+            target = next
+            animate().cancel()
+            animate().scaleX(next).scaleY(next).setDuration(if (next < 1f) 90 else 145).start()
+        }
+        override fun onDetachedFromWindow() {
+            animate().cancel()
+            target = 1f
+            scaleX = 1f
+            scaleY = 1f
+            super.onDetachedFromWindow()
+        }
+    }.apply { orientation = LinearLayout.VERTICAL }
 
     fun cardArtwork(
         title: String, type: String, wide: Boolean,
         loadPreview: (ImageView) -> Unit, loadPoster: (ImageView) -> Unit
     ) = object : FrameLayout(context) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val width = View.MeasureSpec.getSize(widthMeasureSpec)
-            val ratio = if (wide) 9f / 16f else 1.32f
-            super.onMeasure(widthMeasureSpec,
-                View.MeasureSpec.makeMeasureSpec((width * ratio).toInt(), View.MeasureSpec.EXACTLY))
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(
+                (width * if (wide) 9f / 16f else 1.5f).toInt(), MeasureSpec.EXACTLY))
         }
     }.apply {
-        background = surface(PopcornTokens.dark.velvet, 14)
+        background = surface(palette.elevated, 10)
         clipToOutline = true
-        addView(ArtworkView(context, title), FrameLayout.LayoutParams(-1, -1))
+        val fallback = if (type == "Episode" || type == "TV series") R.drawable.nav_shows else R.drawable.nav_movies
+        addView(icon(fallback, palette.secondaryText), FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
         for (loader in listOf(loadPreview, loadPoster)) {
             addView(ImageView(context).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 loader(this)
             }, FrameLayout.LayoutParams(-1, -1))
         }
-        addView(label(type, 11, Color.WHITE, heading = true).apply {
-            background = surface(0xED151419.toInt(), 12)
-            setPadding(dp(8), dp(3), dp(8), dp(3))
+    }
+
+    fun artwork(
+        title: String, sub: String, hero: Boolean, loadPreview: ((ImageView) -> Unit)? = null,
+        loadPoster: ((ImageView) -> Unit)? = null
+    ) = FrameLayout(context).apply {
+        background = surface(palette.elevated, if (hero) 14 else 10)
+        clipToOutline = true
+        val picture = cardArtwork(title, sub, true, { loadPreview?.invoke(it) }, { loadPoster?.invoke(it) })
+        addView(picture, FrameLayout.LayoutParams(-1, -1))
+        if (sub.isNotBlank()) addView(label(sub, 11, palette.onArt, true).apply {
+            background = surface(palette.artScrim, 8)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
-            marginStart = dp(8)
-            topMargin = dp(8)
+            topMargin = dp(12)
+            marginStart = dp(12)
         })
     }
 
-    private class ArtworkView(context: Context, title: String) : View(context) {
-        private val index = (title.lowercase(java.util.Locale.ROOT).hashCode() and Int.MAX_VALUE) % PopcornTokens.art.size
-        private val colors = PopcornTokens.art[index]
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private lateinit var upper: Shader
-        private lateinit var lower: Shader
-
-        init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
-
-        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-            if (w == 0 || h == 0) return
-            upper = RadialGradient(w * .76f, h * .24f, minOf(w, h) * .66f, colors[0],
-                colors[0] and 0x00FFFFFF, Shader.TileMode.CLAMP)
-            lower = RadialGradient(w * .1f, h * .91f, minOf(w, h) * .7f, colors[1],
-                colors[1] and 0x00FFFFFF, Shader.TileMode.CLAMP)
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            if (!::upper.isInitialized) return
-            canvas.drawColor(colors[2])
-            paint.style = Paint.Style.FILL
-            paint.shader = upper
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-            paint.shader = lower
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-            paint.shader = null
-            val span = minOf(width, height).toFloat()
-            paint.color = 0x30F0EEE9
-            if (index % 2 == 0) {
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 1.5f
-                for (i in 1..7) canvas.drawCircle(width * .67f, height * .35f, span * .072f * i, paint)
-            } else {
-                canvas.drawCircle(width * .66f, height * .36f, span * .21f, paint)
-                paint.strokeWidth = 2f
-                for (i in 1..5) canvas.drawLine(0f, height * (.43f + i * .06f),
-                    width.toFloat(), height * (.43f + i * .06f), paint)
-            }
-        }
+    fun progress(fraction: Float) = android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+        max = 1000
+        progress = (fraction.coerceIn(0f, 1f) * max).toInt()
+        progressTintList = ColorStateList.valueOf(palette.progress)
+        progressBackgroundTintList = ColorStateList.valueOf(palette.elevated)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 }
