@@ -445,14 +445,22 @@ def search_pass():
         raise RuntimeError("Search did not filter the second movie")
     shot("after-12-search")
     click("Clear search", "Clear")
+    must("Find something to watch")
+    tap(must("Search your library"))
+    shell("input", "text", "Popcorn")
     must("Popcorn QA Demo", prefix=True)
-    if find(("Search your library",), seconds=3) is not None:
-        shell("input", "text", "zzznomatch")
-        must("No matching titles")
-        shot("after-search-no-matches")
-        click("Clear search", "Clear")
-    key(4)
-    record_result("validated", "Search, filtering and clear action")
+    if find(("Coastal Signal",), prefix=True, seconds=3) is not None:
+        raise RuntimeError("Search did not update after clearing the first query")
+    click("Clear search", "Clear")
+    tap(must("Search your library"))
+    shell("input", "text", "zzznomatch")
+    must("No matching titles")
+    shot("after-search-no-matches")
+    click("Clear search", "Clear")
+    must("Find something to watch")
+    click("Back")
+    must("Movies tab")
+    record_result("validated", "Search, filtering, reset to empty search, and Back")
 
 
 def assert_media_file(name):

@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -150,7 +152,7 @@ private fun SingleResume(
             CinemaArtwork(film, true, artwork, tmdb, key, Modifier.weight(if (small) .34f else .45f)
                 .aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)))
             Column(Modifier.weight(if (small) .66f else .55f).padding(start = 12.dp)) {
-                Text(prettyTitle(film), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(prettyTitle(film), style = MaterialTheme.typography.titleMedium, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val sub = listOfNotNull(episodeLine(film), resumeText(position, duration)).joinToString(" · ")
                 if (sub.isNotBlank()) Text(sub, Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -182,9 +184,14 @@ private fun MultiResume(
 
 @Composable
 private fun Progress(position: Long, duration: Long, modifier: Modifier = Modifier) {
-    if (duration > 0 && position > 0) LinearProgressIndicator(
-        progress = { (position.toFloat() / duration).coerceIn(0f, 1f) },
-        modifier = modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)))
+    if (duration <= 0 || position <= 0) return
+    val fraction = (position.toFloat() / duration).coerceIn(0f, 1f)
+    val colors = MaterialTheme.colorScheme
+    Box(modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+        .background(colors.outlineVariant)
+        .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f) }) {
+        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(colors.primary))
+    }
 }
 
 private fun resumeText(position: Long, duration: Long): String? = when {
