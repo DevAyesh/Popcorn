@@ -123,20 +123,21 @@ try:
             adb("shell", "restorecon", "-R", real_dir)
     adb("shell", "ls", "-la", "/sdcard/Download/PopcornQA")
     adb("install", "-r", "app/build/outputs/apk/debug/app-debug.apk")
-    # Slow only the evidence capture so ADB can catch intermediate letters.
-    adb("shell", "settings", "put", "global", "animator_duration_scale", "10")
-    adb("shell", "wm", "size", "540x1200")
-    adb("shell", "wm", "density", "220")
-    try:
-        time.sleep(0.5)
-        adb("shell", "am", "start", "-n", PACKAGE + "/.MainActivity")
-        for index in range(1, 25):
-            shot(f"00-typewriter-{index:02d}")
-    finally:
-        adb("shell", "wm", "size", "reset")
-        adb("shell", "wm", "density", "reset")
-        adb("shell", "settings", "put", "global", "animator_duration_scale", "1")
+    # Capture on-device video without a display reconfiguration during startup.
+    # The regular functional assertions below still run if recording is unsupported.
+    adb("shell", "settings", "put", "global", "animator_duration_scale", "3")
+    remote_record = "/sdcard/popcorn-launch.mp4"
+    recorder = subprocess.Popen(["adb", "shell", "screenrecord", "--size", "540x1200",
+                                 "--bit-rate", "1600000", "--time-limit", "8", remote_record])
+    time.sleep(0.8)
+    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    shot("00-typewriter-fallback")
+    if recorder.wait(timeout=15) == 0:
+        adb("pull", remote_record, str(OUT / "00-typewriter-capture.mp4"))
+    else:
+        print("Emulator screenrecord was unavailable.", file=sys.stderr)
     click("Choose folder")
+    adb("shell", "settings", "put", "global", "animator_duration_scale", "1")
     folder = find(("PopcornQA",), seconds=5)
     if folder is None:
         roots = find(("Show roots", "Open navigation drawer"), seconds=6)
