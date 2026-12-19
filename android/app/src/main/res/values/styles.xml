@@ -1,16 +1,28 @@
 <resources>
     <string name="app_name">Popcorn</string>
-    <style name="PopcornDarkBase" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#101011</item>
+    <color name="cinema_launcher_background">#1C1C1E</color>
+    <color name="cinema_start_dark">#101011</color>
+    <color name="cinema_start_light">#F5F5F4</color>
+
+    <style name="PopcornDarkTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowBackground">@color/cinema_start_dark</item>
         <item name="android:colorAccent">#E53946</item>
+        <item name="android:colorControlHighlight">#29F0EEE9</item>
+        <item name="android:statusBarColor">@color/cinema_start_dark</item>
+        <item name="android:navigationBarColor">@color/cinema_start_dark</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
-    <style name="AppTheme" parent="PopcornDarkBase" />
+
     <style name="PopcornLightTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#F5F5F4</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowBackground">@color/cinema_start_light</item>
         <item name="android:colorAccent">#CC2434</item>
+        <item name="android:colorControlHighlight">#24161618</item>
+        <item name="android:statusBarColor">@color/cinema_start_light</item>
+        <item name="android:navigationBarColor">@color/cinema_start_dark</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
+
+    <style name="AppTheme" parent="PopcornLightTheme"/>
 </resources>

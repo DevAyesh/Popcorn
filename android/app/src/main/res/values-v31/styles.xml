@@ -1,6 +1,17 @@
 <resources>
-    <style name="AppTheme" parent="PopcornDarkBase">
-        <item name="android:windowSplashScreenBackground">#101011</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/popcorn_logo</item>
+    <style name="CinemaDarkSplash" parent="PopcornDarkTheme">
+        <item name="android:windowSplashScreenBackground">@color/cinema_start_dark</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/cinema_splash_active</item>
+        <item name="android:windowSplashScreenAnimationDuration">350</item>
     </style>
+
+    <style name="CinemaLightSplash" parent="PopcornLightTheme">
+        <item name="android:windowSplashScreenBackground">@color/cinema_start_light</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/cinema_splash_active</item>
+        <item name="android:windowSplashScreenAnimationDuration">350</item>
+        <item name="android:navigationBarColor">@color/cinema_start_light</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <style name="AppTheme" parent="CinemaLightSplash" />
 </resources>
