@@ -4,7 +4,7 @@ An early native Kotlin companion to the desktop Popcorn app. Select a folder,
 browse the videos in it and its subfolders, then play one in the built-in
 Media3 player. The app remembers the selected folder and individual playback
 positions. It does not move, copy or modify media files and needs no account
-or network permission. Android's folder picker grants read access only to
+for offline playback. Android's folder picker grants read access only to
 the folder you choose. Some protected locations cannot be selected.
 
 ## Build and test
@@ -30,8 +30,8 @@ For interactive automation, [agent-device](https://github.com/callstack/agent-de
 can inspect the running app and system picker on a connected device. It is not
 an app dependency.
 
-This preview does not include TMDB posters, TV-season grouping, watched
-tracking, library search, or desktop mpv codec parity. The desktop build is
+This preview does not include automatic TMDB library enrichment, TV-season
+grouping, watched tracking, or desktop mpv codec parity. The desktop build is
 unchanged. This project follows the repository's [GPL-3.0 license](../LICENSE).
 
 ## Desktop design on Android
@@ -52,3 +52,23 @@ CI rejects stale palette tokens. Theme choice is saved on the device. The TV
 Shows tab uses recognizable episode filenames (for example `S01E02` or
 `1x02`); it does not fetch show metadata or group seasons. Search filters
 local title names, not cast. No desktop files or account setup are needed.
+
+## Optional TMDB and playback settings
+
+Paste a v3 API key or v4 read access token in **Settings → TMDB**. Test or
+save the key there; saving first verifies it with TMDB. You can remove it
+at any time. The key is stored in app-private preferences with backup
+disabled. Never share the key in a screenshot or commit.
+
+For a local video, open **Details → Load TMDB details**. After this explicit
+action the app sends the cleaned title and optional release year to TMDB
+over HTTPS. It shows a poster, rating and description for a unique exact
+match. It does not upload your video files or scan your library over the
+network. Lookup errors do not prevent playback.
+
+During playback, use the 10-second skip buttons and the **Playback** menu
+for speed, fit, audio tracks, supported embedded subtitles, mute, and
+fullscreen. Back exits fullscreen before returning to the library. To check
+resize and tracks, use a known-good clip with more than one audio track and
+an embedded subtitle. External subtitle files and desktop codec parity are
+not part of this preview.

@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -36,6 +37,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: LinearLayout
     private lateinit var palette: Palette
     private val videoArtwork by lazy { VideoArtwork(this) }
+    private val tmdb by lazy { TmdbClient() }
+    private lateinit var playbackHeader: LinearLayout
+    private lateinit var playbackActions: LinearLayout
+    private var expanded = false
     private lateinit var playback: LinearLayout
     private lateinit var playerView: PlayerView
     private lateinit var playbackTitle: TextView
@@ -83,6 +88,9 @@ class MainActivity : ComponentActivity() {
             },
             resumeAt = { preferences.getLong("resume:${it.uri}", 0L) },
             artwork = videoArtwork,
+            tmdb = tmdb,
+            savedKey = { preferences.getString("tmdb_key", null) },
+            saveKey = { key -> preferences.edit().putString("tmdb_key", key).apply() },
             play = { film ->
                 selected = film
                 showVideo()
@@ -92,7 +100,7 @@ class MainActivity : ComponentActivity() {
         playback = cinema.column().apply {
             setBackgroundColor(PopcornTokens.dark.velvet)
             visibility = View.GONE
-            addView(cinema.row().apply {
+            playbackHeader = cinema.row().apply {
                 setPadding(cinema.dp(12), cinema.dp(4), cinema.dp(12), cinema.dp(4))
                 addView(cinema.button("‹  Library") { closeVideo() })
                 playbackTitle = cinema.label("", 22, heading = true).apply {
@@ -101,18 +109,33 @@ class MainActivity : ComponentActivity() {
                     ellipsize = android.text.TextUtils.TruncateAt.END
                 }
                 addView(playbackTitle, LinearLayout.LayoutParams(0, -2, 1f))
-            })
+            }
+            addView(playbackHeader)
             playbackError = cinema.label("", 16, PopcornTokens.dark.danger).apply { visibility = View.GONE }
             addView(playbackError)
-            playerView = PlayerView(this@MainActivity).apply { setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING) }
+            playerView = PlayerView(this@MainActivity).apply {
+                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                controllerShowTimeoutMs = 3_000
+                setFullscreenButtonClickListener { full -> fullscreen(full) }
+            }
             addView(playerView, LinearLayout.LayoutParams(-1, 0, 1f))
+            playbackActions = cinema.row().apply {
+                setPadding(cinema.dp(12), 0, cinema.dp(12), cinema.dp(4))
+                addView(cinema.button("−10 s") { player?.seekBack() })
+                addView(cinema.button("+10 s") { player?.seekForward() })
+                addView(cinema.button("Playback") {
+                    player?.let { PlaybackMenu(this@MainActivity, it, playerView) { fullscreen(!expanded) }.show() }
+                })
+            }
+            addView(playbackActions)
         }
         root.addView(library.view, LinearLayout.LayoutParams(-1, -1))
         root.addView(playback, LinearLayout.LayoutParams(-1, -1))
         setContentView(root)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (selected != null) closeVideo()
+                if (expanded) fullscreen(false)
+                else if (selected != null) closeVideo()
                 else if (!library.back()) {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
@@ -204,10 +227,22 @@ class MainActivity : ComponentActivity() {
         setBars(playing = true)
     }
 
+    private fun fullscreen(enabled: Boolean) {
+        expanded = enabled
+        playbackHeader.visibility = if (enabled) View.GONE else View.VISIBLE
+        playbackActions.visibility = if (enabled) View.GONE else View.VISIBLE
+        playerView.setFullscreenButtonState(enabled)
+        val controller = WindowInsetsControllerCompat(window, root)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (enabled) controller.hide(WindowInsetsCompat.Type.systemBars())
+        else controller.show(WindowInsetsCompat.Type.systemBars())
+    }
+
     private fun startVideo(autoplay: Boolean) {
         val film = selected ?: return
         if (player != null) return
-        val next = ExoPlayer.Builder(this).build()
+        val next = ExoPlayer.Builder(this).setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(10_000).build()
         player = next
         playerView.player = next
         next.setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -238,6 +273,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun closeVideo() {
+        if (expanded) fullscreen(false)
         releaseVideo()
         selected = null
         playback.visibility = View.GONE
@@ -275,6 +311,7 @@ class MainActivity : ComponentActivity() {
         scanTask?.cancel(true)
         scanner.shutdownNow()
         videoArtwork.close()
+        tmdb.close()
         super.onDestroy()
     }
 }

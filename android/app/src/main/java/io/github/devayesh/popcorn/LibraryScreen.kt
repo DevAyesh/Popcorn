@@ -35,6 +35,9 @@ internal class LibraryScreen(
     private val resumeAt: (Film) -> Long,
     private val play: (Film) -> Unit,
     private val artwork: VideoArtwork,
+    private val tmdb: TmdbClient,
+    private val savedKey: () -> String?,
+    private val saveKey: (String?) -> Unit,
 ) {
     private val colors = ui.palette
     private val dp = ui.dp
@@ -203,7 +206,8 @@ internal class LibraryScreen(
             addView(ui.button("Choose folder", primary = true, action = choose), space())
             addView(ui.button("Refresh library", action = refresh), space())
         }, space())
-        addView(ui.label("Your files stay on this device.", 14, colors.smoke), space())
+        addView(tmdbSettings(), space())
+        addView(ui.label("Video files stay on this device.", 14, colors.smoke), space())
     }
 
     private fun space() = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
@@ -217,18 +221,120 @@ internal class LibraryScreen(
     private fun art(film: Film, sub: String, wide: Boolean) =
         ui.artwork(film.title, sub, wide) { artwork.bind(it, film.uri) }
 
+    private fun tmdbSettings() = ui.panel().apply {
+        addView(ui.label("TMDB", 23, heading = true))
+        addView(ui.label("Optional posters and details. Only a title and year are sent when you choose Load TMDB details.",
+            14, colors.smoke), space())
+        val state = ui.label(if (savedKey() != null) "A key is saved." else "No key is saved.", 14, colors.smoke)
+        val input = EditText(context).apply {
+            hint = "API key or read access token"
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(colors.kernel)
+            setHintTextColor(colors.smoke)
+            textSize = 15f
+            setPadding(dp(14), 0, dp(14), 0)
+            minHeight = dp(48)
+            if (android.os.Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            background = ui.surface(colors.velvet, 10, colors.seat)
+        }
+        fun note(text: String, error: Boolean = false) {
+            state.text = text
+            state.setTextColor(if (error) colors.danger else colors.smoke)
+        }
+        addView(input, space())
+        addView(state, space())
+        addView(ui.row().apply {
+            val testButton = ui.button("Test key") {}
+            val saveButton = ui.button("Save key", primary = true) {}
+            val clearButton = ui.button("Remove") {}
+            fun busy(value: Boolean) {
+                testButton.isEnabled = !value
+                saveButton.isEnabled = !value
+                clearButton.isEnabled = !value
+                input.isEnabled = !value
+            }
+            fun runTest(persist: Boolean) {
+                val raw = input.text.toString()
+                val key = if (raw.isBlank() && !persist) savedKey() else TmdbQuery.key(raw)
+                if (key == null) {
+                    note("Paste a valid TMDB API key or read access token.", true)
+                    return
+                }
+                busy(true)
+                note("Testing key…")
+                tmdb.test(key) { response ->
+                    busy(false)
+                    if (response.value == true && persist) {
+                        saveKey(key)
+                        input.text.clear()
+                        note("Key verified and saved on this device.")
+                    } else note(response.note.orEmpty(), response.value != true)
+                }
+            }
+            testButton.setOnClickListener { runTest(false) }
+            saveButton.setOnClickListener { runTest(true) }
+            clearButton.setOnClickListener {
+                saveKey(null)
+                input.text.clear()
+                note("Key removed.")
+            }
+            for (button in listOf(testButton, saveButton, clearButton)) {
+                addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
+            }
+        }, space())
+        addView(ui.label("This product uses the TMDB API but is not endorsed or certified by TMDB.", 13, colors.smoke), space())
+    }
+
     private fun details(film: Film) {
         val panel = ui.column().apply {
-            setPadding(dp(20), dp(12), dp(20), dp(12))
-            addView(art(film, subtitle(film).uppercase(), true), LinearLayout.LayoutParams(-1, dp(168)))
+            setPadding(dp(20), dp(8), dp(20), dp(12))
+            addView(art(film, subtitle(film).uppercase(), true), LinearLayout.LayoutParams(-1, dp(148)))
             addView(ui.label(film.name, 14, colors.smoke), space())
             progress(film)?.let { addView(ui.label("Resume at $it", 15), space()) }
         }
-        AlertDialog.Builder(context).setTitle(film.title)
-            .setView(panel)
+        val scroll = ScrollView(context).apply { addView(panel) }
+        val dialog = AlertDialog.Builder(context).setTitle(film.title)
+            .setView(scroll)
             .setNegativeButton("Cancel", null)
             .setPositiveButton(if (resumeAt(film) > 0) "Resume" else "Play") { _, _ -> play(film) }
-            .show()
+            .create()
+        if (savedKey() != null) {
+            val details = ui.column()
+            val lookup = ui.button("Load TMDB details") {}
+            lookup.setOnClickListener {
+                val key = savedKey() ?: return@setOnClickListener
+                lookup.isEnabled = false
+                details.removeAllViews()
+                details.addView(ui.label("Looking up this title…", 14, colors.smoke))
+                tmdb.find(film, key) { response ->
+                    if (!dialog.isShowing) return@find
+                    details.removeAllViews()
+                    val data = response.value
+                    if (data == null) {
+                        details.addView(ui.label(response.note.orEmpty(), 14, colors.smoke))
+                        lookup.isEnabled = true
+                    } else {
+                        lookup.visibility = View.GONE
+                        data.poster?.let { bitmap ->
+                            details.addView(ImageView(context).apply {
+                                setImageBitmap(bitmap)
+                                scaleType = ImageView.ScaleType.FIT_CENTER
+                                contentDescription = "TMDB poster"
+                            }, LinearLayout.LayoutParams(-1, dp(220)))
+                        }
+                        details.addView(ui.label(listOfNotNull(data.title, data.year.takeIf(String::isNotEmpty),
+                            data.rating.takeIf { it > 0.0 }?.let { String.format(java.util.Locale.getDefault(), "★ %.1f", it) })
+                            .joinToString("  ·  "), 19, heading = true))
+                        if (data.description.isNotBlank()) details.addView(ui.label(data.description, 15), space())
+                        details.addView(ui.label("Metadata provided by TMDB", 13, colors.smoke), space())
+                    }
+                }
+            }
+            panel.addView(lookup, space())
+            panel.addView(details, space())
+        }
+        dialog.show()
     }
 
     private fun poster(film: Film, wide: Boolean = false) = ui.column().apply {
