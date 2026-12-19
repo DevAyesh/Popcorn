@@ -37,7 +37,7 @@ unchanged. This project follows the repository's [GPL-3.0 license](../LICENSE).
 ## Desktop design on Android
 
 The Android layout ports the Popcorn brand and the desktop component patterns
-into native views: header and Home / Movies / TV Shows tabs, featured title
+into native views: header, floating Home / Movies / TV Shows / Settings dock and a collapsible sidebar, featured title
 with Play and Details, Continue watching cards, poster grid, title search,
 settings panels, and a dark player in either app theme. It uses the existing
 app icon. Thumbnails come from the selected local videos when supported;
@@ -74,3 +74,8 @@ fullscreen. Back exits fullscreen before returning to the library. To check
 resize and tracks, use a known-good clip with more than one audio track and
 an embedded subtitle. External subtitle files and desktop codec parity are
 not part of this preview.
+
+Both modes use the same navigation and frosted panels, tinting the soft
+highlights and surfaces against their own Film Noir palettes. The player
+stays dark in either mode. The Android emulator check captures the same
+library and settings in light and dark mode before delivery.

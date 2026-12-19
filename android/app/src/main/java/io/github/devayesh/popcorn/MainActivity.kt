@@ -179,6 +179,7 @@ class MainActivity : ComponentActivity() {
                     val message = when {
                         truncated -> "${films.size} videos found in the first 10,000 entries. Choose a smaller folder for the rest."
                         films.isEmpty() -> "No video files found. Choose another folder or refresh."
+                        films.size == 1 -> "1 video · Stored on your device"
                         else -> "${films.size} videos · Stored on your device"
                     }
                     library.update(films, message)

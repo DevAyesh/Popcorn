@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -24,7 +25,12 @@ internal data class Film(val uri: Uri, val name: String, val modified: Long = 0)
     val episode = LibraryRules.isEpisode(name)
 }
 
-internal enum class LibraryPage(val title: String) { HOME("Home"), MOVIES("Movies"), SHOWS("TV Shows"), SETTINGS("Settings") }
+internal enum class LibraryPage(val title: String, val dockTitle: String, val icon: Int) {
+    HOME("Home", "Home", R.drawable.nav_home),
+    MOVIES("Movies", "Movies", R.drawable.nav_movies),
+    SHOWS("TV Shows", "Shows", R.drawable.nav_shows),
+    SETTINGS("Settings", "Settings", R.drawable.nav_settings)
+}
 
 internal class LibraryScreen(
     private val context: Context,
@@ -43,10 +49,14 @@ internal class LibraryScreen(
 ) {
     private val colors = ui.palette
     private val dp = ui.dp
-    private val content = ui.column().apply { setBackgroundColor(colors.velvet) }
+    private val content = ui.column()
+    private val dock = ui.row().apply {
+        background = ui.glass(30, dense = true)
+        setPadding(dp(6), dp(4), dp(6), dp(4))
+        elevation = dp(8).toFloat()
+    }
     val view = DrawerLayout(context)
     private val sections = ui.column().apply {
-        setBackgroundColor(colors.curtain)
         setPadding(dp(14), dp(14), dp(14), dp(14))
     }
     var page = initialPage
@@ -73,7 +83,7 @@ internal class LibraryScreen(
         setHintTextColor(colors.smoke)
         setPadding(dp(16), 0, dp(16), 0)
         minHeight = dp(48)
-        background = ui.surface(colors.curtain, 24, colors.seat)
+        background = ui.glass(24, dense = true)
         doAfterTextChanged {
             query = it.toString()
             render(resetScroll = true)
@@ -83,7 +93,13 @@ internal class LibraryScreen(
     init {
         content.isFocusableInTouchMode = true
         content.addView(ui.row().apply {
-            addView(ui.button("☰") { view.openDrawer(GravityCompat.START) }.apply { contentDescription = "Open menu" })
+            addView(FrameLayout(context).apply {
+                contentDescription = "Open menu"
+                background = ui.glass(24)
+                isFocusable = true
+                setOnClickListener { view.openDrawer(GravityCompat.START) }
+                addView(ui.icon(R.drawable.nav_menu), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(4) })
             setPadding(dp(16), dp(6), dp(16), dp(6))
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.popcorn_logo)
@@ -99,7 +115,7 @@ internal class LibraryScreen(
             setMargins(dp(18), 0, dp(18), dp(8))
         })
         ViewCompat.setAccessibilityLiveRegion(status, ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE)
-        grid.setPadding(dp(10), dp(2), dp(10), dp(12))
+        grid.setPadding(dp(10), dp(2), dp(10), dp(88))
         grid.clipToPadding = false
         grid.layoutManager = GridLayoutManager(context, spanCount).apply {
             spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
@@ -108,10 +124,22 @@ internal class LibraryScreen(
         }
         grid.adapter = cards
         content.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
+        settings.setPadding(0, 0, 0, dp(88))
+        settings.clipToPadding = false
         settings.addView(settingsContent())
         content.addView(settings, LinearLayout.LayoutParams(-1, 0, 1f))
-        view.addView(content, DrawerLayout.LayoutParams(-1, -1))
-        view.addView(ScrollView(context).apply { addView(sections) },
+        view.addView(FrameLayout(context).apply {
+            background = ui.ambient()
+            addView(content, FrameLayout.LayoutParams(-1, -1))
+            val dockWidth = dp((context.resources.configuration.screenWidthDp - 28).coerceIn(260, 520))
+            addView(dock, FrameLayout.LayoutParams(dockWidth, dp(60), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                .apply { bottomMargin = dp(12) })
+        }, DrawerLayout.LayoutParams(-1, -1))
+        view.addView(ScrollView(context).apply {
+            background = ui.glass(0, dense = true)
+            isFillViewport = true
+            addView(sections)
+        },
             DrawerLayout.LayoutParams(dp(minOf(300, (context.resources.configuration.screenWidthDp - 52).coerceAtLeast(200))),
                 -1, GravityCompat.START))
         view.setDrawerTitle(GravityCompat.START, "Popcorn navigation")
@@ -157,6 +185,7 @@ internal class LibraryScreen(
     }
 
     private fun renderPage() {
+        dock.removeAllViews()
         sections.removeAllViews()
         sections.addView(ui.row().apply {
             addView(ImageView(context).apply { setImageResource(R.drawable.popcorn_logo) },
@@ -165,6 +194,11 @@ internal class LibraryScreen(
         })
         sections.addView(ui.label("YOUR LIBRARY", 12, colors.smoke, heading = true), space())
         for (tab in LibraryPage.entries) {
+            dock.addView(ui.dockTab(tab.title, tab.dockTitle, tab.icon, tab == page) { open(tab) },
+                LinearLayout.LayoutParams(0, dp(50), if (tab == page) 1.65f else 1f).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(2)
+                })
             sections.addView(ui.button(tab.title, active = tab == page) { open(tab) }.apply {
                 gravity = Gravity.CENTER_VERTICAL or Gravity.START
                 setPadding(dp(16), 0, dp(12), 0)
@@ -271,7 +305,7 @@ internal class LibraryScreen(
             setPadding(dp(14), 0, dp(14), 0)
             minHeight = dp(48)
             if (android.os.Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            background = ui.surface(colors.velvet, 10, colors.seat)
+            background = ui.glass(12, dense = true)
         }
         fun note(text: String, error: Boolean = false) {
             state.text = text

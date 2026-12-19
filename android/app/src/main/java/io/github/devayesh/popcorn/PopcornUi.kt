@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
@@ -18,6 +19,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 
 internal data class Palette(
     val velvet: Int, val curtain: Int, val seat: Int, val butter: Int, val kernel: Int,
@@ -35,6 +37,57 @@ internal class PopcornUi(private val context: Context, val palette: Palette) {
             setTextColor(color)
             if (heading) typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
         }
+
+    private val light = palette == PopcornTokens.light
+    private fun alpha(color: Int, opacity: Int) = ColorUtils.setAlphaComponent(color, opacity)
+    private fun mix(color: Int, tint: Int, amount: Float) = ColorUtils.blendARGB(color, tint, amount)
+
+    fun ambient(): Drawable {
+        val pearl = mix(palette.velvet, palette.butter, .065f)
+        val glow = mix(palette.velvet, palette.marquee, if (light) .028f else .045f)
+        return GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(pearl, palette.velvet, glow))
+    }
+
+    // This frost is a translucent surface with a thin highlight, not live GPU blur.
+    fun glass(radius: Int, dense: Boolean = false): GradientDrawable {
+        val bright = if (light) Color.WHITE else mix(palette.curtain, palette.kernel, .10f)
+        val bottom = if (light) mix(Color.WHITE, palette.seat, .35f) else palette.curtain
+        return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(
+            alpha(bright, if (dense) 252 else 228),
+            alpha(bottom, if (dense) 245 else 207)
+        )).apply {
+            cornerRadius = dp(radius).toFloat()
+            setStroke(dp(1), alpha(if (light) Color.WHITE else palette.kernel, if (light) 220 else 49))
+        }
+    }
+
+    fun icon(@androidx.annotation.DrawableRes resource: Int, color: Int = palette.kernel) =
+        ImageView(context).apply {
+            setImageResource(resource)
+            imageTintList = ColorStateList.valueOf(color)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+
+    fun dockTab(
+        title: String, shortTitle: String, @androidx.annotation.DrawableRes resource: Int,
+        current: Boolean, action: () -> Unit
+    ) = row().apply {
+        val foregroundColor = if (current) palette.velvet else palette.smoke
+        gravity = Gravity.CENTER
+        minimumHeight = dp(48)
+        isFocusable = true
+        isClickable = true
+        isSelected = current
+        contentDescription = "$title tab"
+        background = ripple(26, if (current) palette.kernel else Color.TRANSPARENT)
+        addView(icon(resource, foregroundColor), LinearLayout.LayoutParams(dp(23), dp(23)))
+        if (current) addView(label(shortTitle, 13, foregroundColor).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(5) })
+        setOnClickListener { action() }
+    }
 
     fun surface(color: Int, radius: Int, stroke: Int = 0) = GradientDrawable().apply {
         setColor(color)
@@ -59,17 +112,15 @@ internal class PopcornUi(private val context: Context, val palette: Palette) {
             minWidth = 0
             minimumWidth = 0
             setPadding(dp(10), 0, dp(10), 0)
-            background = ripple(24, when {
-                primary -> palette.butter
-                active -> palette.seat
-                else -> palette.curtain
-            })
+            stateListAnimator = null
+            background = if (primary || active) ripple(24, if (primary) palette.butter else palette.seat)
+                else RippleDrawable(ColorStateList.valueOf(alpha(palette.kernel, 34)), glass(24), surface(Color.WHITE, 24))
             setTextColor(if (primary) Color.WHITE else palette.kernel)
             setOnClickListener { action() }
         }
 
     fun panel(radius: Int = 18) = column().apply {
-        background = surface(palette.curtain, radius, (palette.kernel and 0x00FFFFFF) or 0x17000000)
+        background = glass(radius)
         setPadding(dp(16), dp(16), dp(16), dp(16))
     }
 
