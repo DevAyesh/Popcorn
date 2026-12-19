@@ -1,17 +1,23 @@
 <resources>
-    <style name="CinemaDarkSplash" parent="PopcornDarkTheme">
-        <item name="android:windowSplashScreenBackground">@color/cinema_start_dark</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/cinema_splash_active</item>
-        <item name="android:windowSplashScreenAnimationDuration">350</item>
+    <style name="CinemaDarkSplash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/cinema_start_dark</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/cinema_splash_active</item>
+        <item name="windowSplashScreenAnimationDuration">327</item>
+        <item name="postSplashScreenTheme">@style/PopcornDarkTheme</item>
+        <item name="android:statusBarColor">@color/cinema_start_dark</item>
+        <item name="android:navigationBarColor">@color/cinema_start_dark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 
-    <style name="CinemaLightSplash" parent="PopcornLightTheme">
-        <item name="android:windowSplashScreenBackground">@color/cinema_start_light</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/cinema_splash_active</item>
-        <item name="android:windowSplashScreenAnimationDuration">350</item>
+    <style name="CinemaLightSplash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/cinema_start_light</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/cinema_splash_active</item>
+        <item name="windowSplashScreenAnimationDuration">327</item>
+        <item name="postSplashScreenTheme">@style/PopcornLightTheme</item>
+        <item name="android:statusBarColor">@color/cinema_start_light</item>
         <item name="android:navigationBarColor">@color/cinema_start_light</item>
+        <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
-
-    <style name="AppTheme" parent="CinemaLightSplash" />
 </resources>
