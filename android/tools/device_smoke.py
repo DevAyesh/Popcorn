@@ -821,9 +821,6 @@ def signature_dock_pass():
     names = ("Movies tab", "TV Shows tab", "Home tab")
     movies, shows, home = [tab_center(name) for name in names]
 
-    def tap_xy(xy):
-        shell("input", "tap", str(xy[0]), str(xy[1]))
-
     def switch():
         # One ADB command sends an actual tap burst quickly enough to interrupt
         # the in-progress direction animation. No delays are added to the app.
@@ -832,13 +829,19 @@ def signature_dock_pass():
         shell(taps)
         must("Night Shift, TV series", prefix=True)
         shot("signature-dock-rapid-last-tv")
-        tap_xy(movies)
+        # The selected destination expanded; the old Movies coordinate is now
+        # inside TV Shows. Resolve fresh tappable bounds for each settled tab.
+        click("Movies tab")
         must("Coastal Signal, Movie", prefix=True)
         shot("signature-dock-reverse-movies")
-        tap_xy(home)
+        click("Home tab")
         must("Continue watching")
         shot("signature-dock-home")
-    motion_clip("signature-dock-direction-and-rapid", 21, switch)
+        click("Settings tab")
+        must("Appearance")
+        click("Home tab")
+        must("Continue watching")
+    motion_clip("signature-dock-direction-and-rapid", 42, switch)
     record_result("validated", "Rapid tab taps settle on TV; reverse selection reaches Movies and Home")
 
 
@@ -1001,9 +1004,9 @@ def main():
         metadata_pass()
         player_pass()
         follow_system_pass()
-        recovery_pass()
         if args.signature_motion:
             signature_motion_pass()
+        recovery_pass()
         display_pass()
         clean_install_empty()
     except Exception as error:
