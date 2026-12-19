@@ -1,0 +1,140 @@
+package io.github.devayesh.popcorn
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+
+internal data class Palette(
+    val velvet: Int, val curtain: Int, val seat: Int, val butter: Int, val kernel: Int,
+    val smoke: Int, val dim: Int, val marquee: Int, val success: Int, val danger: Int
+)
+
+internal class PopcornUi(private val context: Context, val palette: Palette) {
+    val dp = { n: Int -> (n * context.resources.displayMetrics.density + .5f).toInt() }
+    fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    fun row() = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    fun label(value: String, size: Int, color: Int = palette.kernel, heading: Boolean = false) =
+        TextView(context).apply {
+            text = value
+            textSize = size.toFloat()
+            setTextColor(color)
+            if (heading) typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        }
+
+    fun surface(color: Int, radius: Int, stroke: Int = 0) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+        if (stroke != 0) setStroke(dp(1), stroke)
+    }
+
+    fun ripple(radius: Int, color: Int = Color.TRANSPARENT) = RippleDrawable(
+        ColorStateList.valueOf((palette.kernel and 0x00FFFFFF) or 0x33000000),
+        surface(color, radius),
+        surface(Color.WHITE, radius)
+    )
+
+    fun button(value: String, primary: Boolean = false, active: Boolean = false, action: () -> Unit) =
+        Button(context).apply {
+            text = value
+            textSize = 14f
+            isAllCaps = false
+            isSelected = active
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(10), 0, dp(10), 0)
+            background = ripple(24, when {
+                primary -> palette.butter
+                active -> palette.seat
+                else -> palette.curtain
+            })
+            setTextColor(if (primary) Color.WHITE else palette.kernel)
+            setOnClickListener { action() }
+        }
+
+    fun panel(radius: Int = 18) = column().apply {
+        background = surface(palette.curtain, radius, (palette.kernel and 0x00FFFFFF) or 0x17000000)
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+    }
+
+    fun artwork(title: String, sub: String, hero: Boolean, loadPreview: ((ImageView) -> Unit)? = null) = FrameLayout(context).apply {
+        background = surface(PopcornTokens.dark.velvet, if (hero) 18 else 10)
+        clipToOutline = true
+        addView(ArtworkView(context, title), FrameLayout.LayoutParams(-1, -1))
+        if (loadPreview != null) addView(ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            loadPreview(this)
+        }, FrameLayout.LayoutParams(-1, -1))
+        val info = column().apply {
+            setPadding(dp(12), dp(16), dp(12), dp(10))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.TRANSPARENT, 0xDC101011.toInt())
+            )
+            if (hero) addView(label(sub, 12, PopcornTokens.dark.marquee, true))
+            addView(label(title, if (hero) 32 else 20, PopcornTokens.dark.kernel, true).apply {
+                maxLines = if (hero) 2 else 3
+                ellipsize = TextUtils.TruncateAt.END
+            })
+        }
+        addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+    }
+
+    private class ArtworkView(context: Context, title: String) : View(context) {
+        private val index = (title.lowercase(java.util.Locale.ROOT).hashCode() and Int.MAX_VALUE) % PopcornTokens.art.size
+        private val colors = PopcornTokens.art[index]
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private lateinit var upper: Shader
+        private lateinit var lower: Shader
+
+        init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            if (w == 0 || h == 0) return
+            upper = RadialGradient(w * .76f, h * .24f, minOf(w, h) * .66f, colors[0],
+                colors[0] and 0x00FFFFFF, Shader.TileMode.CLAMP)
+            lower = RadialGradient(w * .1f, h * .91f, minOf(w, h) * .7f, colors[1],
+                colors[1] and 0x00FFFFFF, Shader.TileMode.CLAMP)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (!::upper.isInitialized) return
+            canvas.drawColor(colors[2])
+            paint.style = Paint.Style.FILL
+            paint.shader = upper
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            paint.shader = lower
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            paint.shader = null
+            val span = minOf(width, height).toFloat()
+            paint.color = 0x30F0EEE9
+            if (index % 2 == 0) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1.5f
+                for (i in 1..7) canvas.drawCircle(width * .67f, height * .35f, span * .072f * i, paint)
+            } else {
+                canvas.drawCircle(width * .66f, height * .36f, span * .21f, paint)
+                paint.strokeWidth = 2f
+                for (i in 1..5) canvas.drawLine(0f, height * (.43f + i * .06f),
+                    width.toFloat(), height * (.43f + i * .06f), paint)
+            }
+        }
+    }
+}

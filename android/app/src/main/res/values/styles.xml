@@ -2,10 +2,14 @@
     <string name="app_name">Popcorn</string>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#151316</item>
-        <item name="android:statusBarColor">#151316</item>
-        <item name="android:navigationBarColor">#151316</item>
-        <item name="android:colorAccent">#FFB99D</item>
+        <item name="android:windowBackground">#101011</item>
+        <item name="android:colorAccent">#E53946</item>
         <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <style name="PopcornLightTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#F5F5F4</item>
+        <item name="android:colorAccent">#CC2434</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

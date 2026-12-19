@@ -1,22 +1,19 @@
 package io.github.devayesh.popcorn
 
 import android.content.Intent
-import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.view.View
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -29,27 +26,27 @@ import java.util.concurrent.Future
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MainActivity : ComponentActivity() {
-    private data class Film(val uri: Uri, val name: String)
     private val preferences by lazy { getSharedPreferences("popcorn", MODE_PRIVATE) }
     private val scanner = Executors.newSingleThreadExecutor()
     private var scanTask: Future<*>? = null
     private var scanGeneration = 0
     private var selected: Film? = null
     private var player: ExoPlayer? = null
-    private lateinit var library: LinearLayout
+    private lateinit var library: LibraryScreen
+    private lateinit var root: LinearLayout
+    private lateinit var palette: Palette
+    private val videoArtwork by lazy { VideoArtwork(this) }
     private lateinit var playback: LinearLayout
     private lateinit var playerView: PlayerView
     private lateinit var playbackTitle: TextView
     private lateinit var playbackError: TextView
-    private lateinit var status: TextView
-    private lateinit var adapter: FilmAdapter
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             if (runCatching {
                     contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }.isFailure) {
-                status.text = "Could not read that folder. Choose another folder."
+                library.update(emptyList(), "Could not read that folder. Choose another folder.")
                 return@registerForActivityResult
             }
             val previous = preferences.getString("folder", null)?.let(Uri::parse)
@@ -62,46 +59,66 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val light = preferences.getString("theme", "dark") == "light"
+        palette = if (light) PopcornTokens.light else PopcornTokens.dark
+        if (light) setTheme(R.style.PopcornLightTheme)
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        val root = column().apply { setBackgroundColor(Color.rgb(21, 19, 22)) }
+        val ui = PopcornUi(this, palette)
+        val cinema = PopcornUi(this, PopcornTokens.dark)
+        root = ui.column().apply { setBackgroundColor(palette.velvet) }
+        setBars(playing = false)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val space = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(space.left, space.top, space.right, space.bottom)
             insets
         }
-        library = column().apply {
-            setPadding(dp(20), dp(18), dp(20), dp(8))
-            addView(label("POPCORN  /  ANDROID PREVIEW", 12).apply { setTextColor(Color.rgb(255, 185, 157)) })
-            addView(label("Your library", 30))
-            status = label("Choose a folder with your own videos.", 15)
-            addView(status)
-            addView(LinearLayout(this@MainActivity).apply {
-                addView(button("Choose folder") { picker.launch(null) })
-                addView(button("Refresh") { refresh() })
-            })
-            adapter = FilmAdapter()
-            addView(RecyclerView(this@MainActivity).apply {
-                layoutManager = LinearLayoutManager(this@MainActivity)
-                adapter = this@MainActivity.adapter
-            }, LinearLayout.LayoutParams(-1, 0, 1f))
-        }
-        playback = column().apply {
+        val page = LibraryPage.entries.find { it.name == savedInstanceState?.getString("page") } ?: LibraryPage.HOME
+        library = LibraryScreen(
+            this, ui, page, savedInstanceState?.getString("query").orEmpty(),
+            choose = { picker.launch(null) },
+            refresh = ::refresh,
+            switchTheme = {
+                preferences.edit().putString("theme", if (light) "dark" else "light").apply()
+                recreate()
+            },
+            resumeAt = { preferences.getLong("resume:${it.uri}", 0L) },
+            artwork = videoArtwork,
+            play = { film ->
+                selected = film
+                showVideo()
+                startVideo(autoplay = true)
+            }
+        )
+        playback = cinema.column().apply {
+            setBackgroundColor(PopcornTokens.dark.velvet)
             visibility = View.GONE
-            addView(button("Back to library") { closeVideo() })
-            playbackTitle = label("", 20).apply { setPadding(dp(16), 0, dp(16), dp(8)) }
-            addView(playbackTitle)
-            playbackError = label("", 16).apply { visibility = View.GONE }
+            addView(cinema.row().apply {
+                setPadding(cinema.dp(12), cinema.dp(4), cinema.dp(12), cinema.dp(4))
+                addView(cinema.button("‹  Library") { closeVideo() })
+                playbackTitle = cinema.label("", 22, heading = true).apply {
+                    setPadding(cinema.dp(12), 0, 0, 0)
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                addView(playbackTitle, LinearLayout.LayoutParams(0, -2, 1f))
+            })
+            playbackError = cinema.label("", 16, PopcornTokens.dark.danger).apply { visibility = View.GONE }
             addView(playbackError)
             playerView = PlayerView(this@MainActivity).apply { setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING) }
             addView(playerView, LinearLayout.LayoutParams(-1, 0, 1f))
         }
-        root.addView(library, LinearLayout.LayoutParams(-1, -1))
+        root.addView(library.view, LinearLayout.LayoutParams(-1, -1))
         root.addView(playback, LinearLayout.LayoutParams(-1, -1))
         setContentView(root)
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(false) {
-            override fun handleOnBackPressed() = closeVideo()
-        }.also { backHandler = it })
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (selected != null) closeVideo()
+                else if (!library.back()) {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
         refresh()
         val uri = savedInstanceState?.getString("playing")
         if (uri != null) {
@@ -110,31 +127,37 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private lateinit var backHandler: OnBackPressedCallback
+    private fun setBars(playing: Boolean) {
+        val light = !playing && palette == PopcornTokens.light
+        val transparent = android.graphics.Color.TRANSPARENT
+        val style = if (light) SystemBarStyle.light(transparent, 0x66000000) else SystemBarStyle.dark(transparent)
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+        root.setBackgroundColor(if (playing) PopcornTokens.dark.velvet else palette.velvet)
+        ViewCompat.requestApplyInsets(root)
+    }
 
     private fun refresh() {
         scanTask?.cancel(true)
         val generation = ++scanGeneration
         val uri = preferences.getString("folder", null)?.let(Uri::parse)
         if (uri == null) {
-            status.text = "Choose a folder with your own videos."
+            library.update(emptyList(), "")
             return
         }
-        adapter.replace(emptyList())
-        status.text = "Scanning your folder…"
+        library.update(emptyList(), "Scanning your folder…", canChoose = false)
         scanTask = scanner.submit {
             val result = runCatching { scan(uri) }
             runOnUiThread {
                 if (isDestroyed || generation != scanGeneration) return@runOnUiThread
                 result.onSuccess { (films, truncated) ->
-                    adapter.replace(films)
-                    status.text = when {
+                    val message = when {
                         truncated -> "${films.size} videos found in the first 10,000 entries. Choose a smaller folder for the rest."
                         films.isEmpty() -> "No video files found. Choose another folder or refresh."
                         else -> "${films.size} videos · Stored on your device"
                     }
+                    library.update(films, message)
                 }.onFailure {
-                    status.text = "Could not scan this folder. Choose it again to restore access."
+                    library.update(emptyList(), "Could not scan this folder. Choose it again to restore access.")
                 }
             }
         }
@@ -147,7 +170,8 @@ class MainActivity : ComponentActivity() {
         val fields = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
         )
         var entries = 0
         while (pending.isNotEmpty() && !Thread.currentThread().isInterrupted) {
@@ -164,7 +188,7 @@ class MainActivity : ComponentActivity() {
                     val mime = it.getString(2)
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) pending.addLast(id)
                     else if (LibraryRules.isVideo(name, mime)) {
-                        films += Film(DocumentsContract.buildDocumentUriUsingTree(tree, id), name)
+                        films += Film(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, it.getLong(3))
                     }
                 }
             }
@@ -175,9 +199,9 @@ class MainActivity : ComponentActivity() {
     private fun showVideo() {
         playbackTitle.text = LibraryRules.title(selected?.name.orEmpty())
         playbackError.visibility = View.GONE
-        library.visibility = View.GONE
+        library.view.visibility = View.GONE
         playback.visibility = View.VISIBLE
-        backHandler.isEnabled = true
+        setBars(playing = true)
     }
 
     private fun startVideo(autoplay: Boolean) {
@@ -217,8 +241,9 @@ class MainActivity : ComponentActivity() {
         releaseVideo()
         selected = null
         playback.visibility = View.GONE
-        library.visibility = View.VISIBLE
-        backHandler.isEnabled = false
+        library.view.visibility = View.VISIBLE
+        setBars(playing = false)
+        library.updateResume()
     }
 
     override fun onStart() {
@@ -237,6 +262,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("page", library.page.name)
+        outState.putString("query", library.query)
         selected?.let {
             outState.putString("playing", it.uri.toString())
             outState.putString("title", it.name)
@@ -247,42 +274,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         scanTask?.cancel(true)
         scanner.shutdownNow()
+        videoArtwork.close()
         super.onDestroy()
-    }
-
-    private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
-    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    private fun label(value: String, size: Int) = TextView(this).apply {
-        text = value
-        textSize = size.toFloat()
-        setTextColor(Color.rgb(245, 235, 237))
-    }
-    private fun button(value: String, action: () -> Unit) = Button(this).apply {
-        text = value
-        isAllCaps = false
-        setOnClickListener { action() }
-    }
-    private inner class FilmHolder(val row: Button) : RecyclerView.ViewHolder(row)
-    private inner class FilmAdapter : RecyclerView.Adapter<FilmHolder>() {
-        private var films = emptyList<Film>()
-        fun replace(snapshot: List<Film>) {
-            films = snapshot
-            notifyDataSetChanged()
-        }
-        override fun getItemCount() = films.size
-        override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int) =
-            FilmHolder(button("") {}.apply {
-                layoutParams = RecyclerView.LayoutParams(-1, -2)
-                gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
-            })
-        override fun onBindViewHolder(holder: FilmHolder, position: Int) {
-            val film = films[position]
-            holder.row.text = LibraryRules.title(film.name)
-            holder.row.setOnClickListener {
-                selected = film
-                showVideo()
-                startVideo(autoplay = true)
-            }
-        }
     }
 }

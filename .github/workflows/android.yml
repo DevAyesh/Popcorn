@@ -3,9 +3,9 @@ name: Android preview
 on:
   push:
     branches: [feat/android]
-    paths: ['android/**', '.github/workflows/android.yml']
+    paths: ['android/**', 'ui/css/tokens.css', '.github/workflows/android.yml']
   pull_request:
-    paths: ['android/**', '.github/workflows/android.yml']
+    paths: ['android/**', 'ui/css/tokens.css', '.github/workflows/android.yml']
 
 permissions:
   contents: read
@@ -30,6 +30,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Android platform and build tools
         run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+      - name: Check desktop and Android palette parity
+        run: python3 tools/sync_popcorn_theme.py --check
       - name: Test, lint and build
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - uses: actions/upload-artifact@v4

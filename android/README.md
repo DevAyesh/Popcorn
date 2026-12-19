@@ -33,3 +33,22 @@ an app dependency.
 This preview does not include TMDB posters, TV-season grouping, watched
 tracking, library search, or desktop mpv codec parity. The desktop build is
 unchanged. This project follows the repository's [GPL-3.0 license](../LICENSE).
+
+## Desktop design on Android
+
+The Android layout ports the Popcorn brand and the desktop component patterns
+into native views: header and Home / Movies / TV Shows tabs, featured title
+with Play and Details, Continue watching cards, poster grid, title search,
+settings panels, and a dark player in either app theme. It uses the existing
+app icon. Thumbnails come from the selected local videos when supported;
+fallback artwork uses the desktop poster palettes.
+
+`ui/css/tokens.css` remains the source for the Film noir dark and light
+palettes. If it changes, regenerate the Kotlin tokens from the repository root:
+
+    python3 android/tools/sync_popcorn_theme.py
+
+CI rejects stale palette tokens. Theme choice is saved on the device. The TV
+Shows tab uses recognizable episode filenames (for example `S01E02` or
+`1x02`); it does not fetch show metadata or group seasons. Search filters
+local title names, not cast. No desktop files or account setup are needed.

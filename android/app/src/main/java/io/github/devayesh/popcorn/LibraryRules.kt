@@ -9,6 +9,10 @@ internal object LibraryRules {
         mime?.startsWith("video/") == true ||
             name.substringAfterLast('.', "").lowercase(Locale.ROOT) in extensions
 
+    private val episodePattern = Regex("""(?i)(?:^|[. _-])(?:s\d{1,2}e\d{1,3}|\d{1,2}x\d{1,3})(?=$|[. _-])""")
+
+    fun isEpisode(name: String) = episodePattern.containsMatchIn(name.substringBeforeLast('.', name))
+
     fun title(name: String): String {
         val stem = name.substringBeforeLast('.', name)
         return stem.replace(Regex("[._]+"), " ").trim().ifBlank { name }
