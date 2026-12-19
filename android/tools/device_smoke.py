@@ -1,11 +1,10 @@
-"""Run on a clean Android emulator with adb and ffmpeg available.
+"""Run on a clean Android emulator with adb available.
 Exercises the actual app and system folder picker using an original test clip.
 """
 from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from xml.etree import ElementTree as ET
 
@@ -69,15 +68,9 @@ def shot(name):
 
 
 try:
-    with tempfile.TemporaryDirectory() as tmp:
-        video = Path(tmp) / "Popcorn QA Demo.mp4"
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-                        "-i", "testsrc2=size=480x270:rate=24", "-f", "lavfi",
-                        "-i", "sine=frequency=440:sample_rate=44100", "-t", "38",
-                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
-                        "-c:a", "aac", "-movflags", "+faststart", str(video)], timeout=40, check=True)
-        adb("shell", "mkdir", "-p", "/sdcard/Download/PopcornQA")
-        adb("push", str(video), "/sdcard/Download/PopcornQA/Popcorn QA Demo.mp4")
+    video = Path(__file__).parent / "fixtures" / "popcorn-qa.mp4"
+    adb("shell", "mkdir", "-p", "/sdcard/Download/PopcornQA")
+    adb("push", str(video), "/sdcard/Download/PopcornQA/Popcorn QA Demo.mp4")
     adb("install", "-r", "app/build/outputs/apk/debug/app-debug.apk")
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
     click("Choose folder")
