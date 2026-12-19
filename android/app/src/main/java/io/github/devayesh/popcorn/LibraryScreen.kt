@@ -330,6 +330,7 @@ internal class LibraryScreen(
         val duration = durationOf(film)
         val watched = isWatched(film)
         val left = if (duration > resume && resume > 0) "${((duration - resume + 59_999) / 60_000)} min left" else null
+        val position = if (resume > 0) timeLabel(resume) else null
         val baseLabel = listOfNotNull(caption, kind, if (watched) "Watched" else if (resume > 0) "Resume" else null).joinToString(", ")
         contentDescription = baseLabel
         isFocusable = true
@@ -352,7 +353,7 @@ internal class LibraryScreen(
             item.series != null -> "${item.episodes.size} episode${if (item.episodes.size == 1) "" else "s"}"
             watched -> "Watched"
             left != null -> left
-            resume > 0 -> "Resume"
+            position != null -> "Resume at $position"
             else -> kind
         }
         metadata.text = secondary
@@ -367,6 +368,13 @@ internal class LibraryScreen(
         setOnClickListener {
             if (wide) play(film) else openDetails(film, item.series, item.episodes)
         }
+    }
+
+    private fun timeLabel(ms: Long): String {
+        val seconds = ms / 1000
+        return if (seconds >= 3600) String.format(Locale.getDefault(), "%d:%02d:%02d",
+            seconds / 3600, seconds / 60 % 60, seconds % 60)
+        else String.format(Locale.getDefault(), "%d:%02d", seconds / 60, seconds % 60)
     }
 
     private fun hero(film: Film) = ui.column().apply {
@@ -387,7 +395,13 @@ internal class LibraryScreen(
         val duration = durationOf(film)
         if (duration > 0 && resume > 0) addView(ui.progress(resume.toFloat() / duration), LinearLayout.LayoutParams(-1, dp(5)))
         addView(ui.row().apply {
-            addView(ui.button(if (resume > 0) "Resume" else "Play", primary = true) { play(film) })
+            addView(ui.button(if (resume > 0) "Resume" else "Play", primary = true) { play(film) }.apply {
+                val symbol = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.cinema_play)?.mutate()
+                symbol?.setTint(colors.onAccent)
+                symbol?.setBounds(0, 0, dp(18), dp(18))
+                setCompoundDrawablesRelative(symbol, null, null, null)
+                compoundDrawablePadding = dp(6)
+            })
             addView(ui.button("Details") { openDetails(film) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
     }

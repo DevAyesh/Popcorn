@@ -391,6 +391,7 @@ def capture_theme_and_browse():
     settings_mode("Dark")
     shot("after-14-settings-dark")
     click("Home tab")
+    time.sleep(1.3)  # Let the native theme transition and local thumbnails settle.
     shot("after-03-home-dark")
     click("Movies tab")
     must("Coastal Signal", prefix=True)
@@ -477,6 +478,10 @@ def player_pass():
     shot("after-player-options")
     key(4)
     play_control("Enter fullscreen")
+    # First-use immersive education is an Android system overlay, not the app.
+    immersive = find(("Got it",), seconds=4)
+    if immersive is not None:
+        tap(immersive)
     play_control("Exit fullscreen")
     shot("after-16-player")
     key(3)
