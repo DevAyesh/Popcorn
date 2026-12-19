@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.devayesh.popcorn"
         minSdk = 23
         targetSdk = 35
-        versionCode = 10
-        versionName = "3.0.0-preview"
+        versionCode = 11
+        versionName = "3.0.1-signature-preview"
     }
     buildFeatures { compose = true }
     compileOptions {

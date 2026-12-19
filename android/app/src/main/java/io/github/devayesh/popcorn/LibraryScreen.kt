@@ -2,6 +2,7 @@ package io.github.devayesh.popcorn
 
 import android.content.Context
 import android.net.Uri
+import android.graphics.PointF
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -9,6 +10,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -23,6 +26,10 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
@@ -78,11 +85,12 @@ internal class LibraryScreen(
     initialPage: LibraryPage,
     startQuery: String,
     private val model: CinemaLibraryModel,
-    private val dark: Boolean,
-    private val appearance: String,
+    dark: Boolean,
+    appearance: String,
+    launchBrand: Boolean,
     private val choose: () -> Unit,
     private val refresh: () -> Unit,
-    private val setAppearance: (String) -> Unit,
+    private val setAppearance: (String, PointF?) -> Unit,
     private val resumeAt: (Film) -> Long,
     private val durationOf: (Film) -> Long,
     private val isWatched: (Film) -> Boolean,
@@ -93,6 +101,17 @@ internal class LibraryScreen(
     private val saveKey: (String?) -> Unit,
 ) {
     private data class Detail(val film: Film, val series: String?, val episodes: List<Film>)
+    private data class DestinationKey(val page: LibraryPage, val search: Boolean)
+    private var darkTheme by mutableStateOf(dark)
+    private var themePreference by mutableStateOf(appearance)
+    private var brandInFlight by mutableStateOf(launchBrand)
+    private var brandBounds by mutableStateOf<Pair<Rect, Rect>?>(null)
+    val isScanning get() = model.ui.value.scanning
+
+    fun updateAppearance(preference: String, dark: Boolean) {
+        themePreference = preference
+        darkTheme = dark
+    }
     private var details by mutableStateOf<List<Detail>>(emptyList())
     val page get() = model.ui.value.page
     val query get() = model.ui.value.query
@@ -105,19 +124,23 @@ internal class LibraryScreen(
         id = R.id.popcorn_compose_library
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         setContent {
-            CinemaComposeTheme(dark = dark) { Library() }
+            CinemaComposeTheme(dark = darkTheme) { Library() }
         }
     }
 
-    fun update(films: List<Film>, message: String, canChoose: Boolean = true, folderName: String? = null) {
+    fun update(films: List<Film>, message: String, canChoose: Boolean = true,
+               folderName: String? = null, preserve: Boolean = false) {
         model.transform {
-            it.copy(films = if (!canChoose && it.films.isNotEmpty()) it.films else films,
+            it.copy(films = if ((!canChoose || preserve) && it.films.isNotEmpty()) it.films else films,
                 message = message, scanning = !canChoose, folder = folderName ?: it.folder)
         }
     }
     fun updateResume() = model.transform { it.copy(revision = it.revision + 1) }
 
+    fun cancelLaunch() { brandInFlight = false }
+
     fun back(): Boolean {
+        if (brandInFlight) { brandInFlight = false; return true }
         if (details.isNotEmpty()) { details = details.dropLast(1); return true }
         if (model.ui.value.search) { closeSearch(); return true }
         if (page != LibraryPage.HOME) { changePage(LibraryPage.HOME); return true }
@@ -135,8 +158,9 @@ internal class LibraryScreen(
         val state by model.ui.collectAsStateWithLifecycle()
         val configuration = LocalConfiguration.current
         val useRail = configuration.screenWidthDp >= 640
-        // At large text sizes, grow the bar instead of shrinking or truncating destination labels.
-        val twoRows = configuration.screenWidthDp < 375 && LocalDensity.current.fontScale >= 1.7f
+        val directionMode = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+        val navState = DestinationKey(state.page, state.search)
+        val slideDistance = with(LocalDensity.current) { 24.dp.roundToPx() }
         val home = rememberLazyListState()
         val movies = rememberLazyGridState()
         val shows = rememberLazyGridState()
@@ -159,78 +183,106 @@ internal class LibraryScreen(
         val watched: (Film) -> Boolean = remember(state.revision) { { isWatched(it) } }
         val colors = MaterialTheme.colorScheme
         Surface(modifier = Modifier.fillMaxSize(), color = colors.background) {
-            AnimatedContent(targetState = details.lastOrNull(), label = "Media details",
-                transitionSpec = { fadeIn(tween(210)) togetherWith fadeOut(tween(130)) }) { detail ->
-                if (detail != null) {
-                    ComposeCinemaDetails(detail.film, artwork, tmdb, key, resume, duration, watched,
-                        onPlay = play, onBack = { back() }, seriesTitle = detail.series,
-                        episodes = detail.episodes, onEpisode = { openDetail(it) })
-                } else Row(Modifier.fillMaxSize()) {
-                    if (useRail && !state.search) {
-                        Column(Modifier.width(88.dp).fillMaxHeight().background(colors.surface)
-                            .padding(vertical = 12.dp).selectableGroup()) {
-                            LibraryPage.entries.forEach { tab -> Destination(tab, state.page == tab, Modifier.fillMaxWidth()) { onDestination(tab) } }
+            Box(Modifier.fillMaxSize()) {
+                AnimatedContent(targetState = details.lastOrNull(), label = "Media details",
+                    transitionSpec = { fadeIn(tween(210)) togetherWith fadeOut(tween(130)) }) { detail ->
+                    if (detail != null) {
+                        ComposeCinemaDetails(detail.film, artwork, tmdb, key, resume, duration, watched,
+                            onPlay = play, onBack = { back() }, seriesTitle = detail.series,
+                            episodes = detail.episodes, onEpisode = { openDetail(it) })
+                    } else Row(Modifier.fillMaxSize()) {
+                        if (useRail && !state.search) {
+                            Column(Modifier.width(88.dp).fillMaxHeight().background(colors.surface)
+                                .padding(vertical = 12.dp).selectableGroup()) {
+                                LibraryPage.entries.forEach { tab ->
+                                    Destination(tab, state.page == tab, Modifier.fillMaxWidth()) { onDestination(tab) }
+                                }
+                            }
+                            VerticalDivider(color = colors.outlineVariant)
                         }
-                        VerticalDivider(color = colors.outlineVariant)
-                    }
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
-                        if (state.page != LibraryPage.SETTINGS || state.search) {
-                            if (state.search) {
-                                CinemaSearchField(state.query, { value -> model.transform { it.copy(query = value) } },
-                                    ::closeSearch, Modifier.fillMaxWidth())
-                            } else TopBar(state.page) { model.transform { it.copy(search = true) } }
-                        }
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            destinationState.SaveableStateProvider(if (state.search) "search" else state.page.name) {
-                                when {
-                                    state.search -> CinemaBrowse(state.films, null, state.query, artwork, tmdb, key,
-                                        resume, duration, watched, ::openDetail, state = search)
-                                    state.page == LibraryPage.HOME -> CinemaHome(state.films, state.scanning, state.message,
-                                        artwork, tmdb, key, resume, duration, watched, choose, play,
-                                        onDetails = { openDetail(it) }, state = home)
-                                    state.page == LibraryPage.MOVIES || state.page == LibraryPage.SHOWS ->
-                                        CinemaBrowse(state.films, state.page == LibraryPage.MOVIES, "", artwork, tmdb, key,
-                                            resume, duration, watched, ::openDetail,
-                                            state = if (state.page == LibraryPage.MOVIES) movies else shows, showHeading = false)
-                                    else -> ComposeCinemaSettings(appearance, state.folder, state.message,
-                                        state.films.count { !it.episode }, state.films.count { it.episode },
-                                        key, tmdb, setAppearance, choose, refresh) { next ->
-                                        saveKey(next)
-                                        model.transform { it.copy(revision = it.revision + 1) }
+                        Column(Modifier.weight(1f).fillMaxHeight()) {
+                            AnimatedContent(
+                                targetState = navState,
+                                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                                label = "Directional library navigation",
+                                transitionSpec = {
+                                    val sign = targetState.page.ordinal.compareTo(initialState.page.ordinal) * directionMode
+                                    val distance = slideDistance * sign
+                                    val timing = SignatureTiming.ScreenMillis
+                                    (slideInHorizontally(tween(timing)) { distance } + fadeIn(tween(timing))) togetherWith
+                                        (slideOutHorizontally(tween(timing)) { -distance } + fadeOut(tween(170)))
+                                },
+                            ) { route ->
+                                Column(Modifier.fillMaxSize()) {
+                                    if (route.page != LibraryPage.SETTINGS || route.search) {
+                                        if (route.search) {
+                                            CinemaSearchField(state.query, { value -> model.transform { it.copy(query = value) } },
+                                                ::closeSearch, Modifier.fillMaxWidth())
+                                        } else TopBar(route.page, brandInFlight,
+                                            { bucket, word -> brandBounds = bucket to word },
+                                            onRefresh = refresh, onSearch = { model.transform { it.copy(search = true) } })
+                                    }
+                                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                                        destinationState.SaveableStateProvider(if (route.search) "search" else route.page.name) {
+                                            when {
+                                                route.search -> CinemaBrowse(state.films, null, state.query, artwork, tmdb, key,
+                                                    resume, duration, watched, ::openDetail, state = search)
+                                                route.page == LibraryPage.SETTINGS -> ComposeCinemaSettings(themePreference, state.folder, state.message,
+                                                    state.films.count { !it.episode }, state.films.count { it.episode },
+                                                    key, tmdb, setAppearance, choose, refresh) { next ->
+                                                        saveKey(next)
+                                                        model.transform { it.copy(revision = it.revision + 1) }
+                                                    }
+                                                else -> LibraryRefresh(state.folder != null, state.scanning, refresh) {
+                                                    if (route.page == LibraryPage.HOME) CinemaHome(state.films, state.scanning, state.message,
+                                                        artwork, tmdb, key, resume, duration, watched, choose, play,
+                                                        onDetails = { openDetail(it) }, state = home)
+                                                    else Column(Modifier.fillMaxSize()) {
+                                                        if (state.message.startsWith("Could not")) {
+                                                            Text(state.message, Modifier.padding(horizontal = 18.dp, vertical = 7.dp),
+                                                                color = colors.error, style = MaterialTheme.typography.bodyMedium)
+                                                        }
+                                                        CinemaBrowse(state.films, route.page == LibraryPage.MOVIES, "", artwork, tmdb, key,
+                                                            resume, duration, watched, ::openDetail,
+                                                            state = if (route.page == LibraryPage.MOVIES) movies else shows, showHeading = false)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if (!useRail && !state.search) {
-                            HorizontalDivider(color = colors.outlineVariant)
-                            Column(Modifier.fillMaxWidth().background(colors.surface).selectableGroup()) {
-                                LibraryPage.entries.chunked(if (twoRows) 2 else 4).forEach { row ->
-                                    Row(Modifier.fillMaxWidth()) {
-                                        row.forEach { tab ->
-                                            Destination(tab, state.page == tab, Modifier.weight(1f)) { onDestination(tab) }
-                                        }
-                                    }
+                            if (!useRail && !state.search) {
+                                Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
+                                    // Keep the dock measured while the splash overlays it. This also keeps
+                                    // its reservation constant, so the last library row is never obscured.
+                                    PopcornFloatingDock(state.page, onDestination, Modifier.widthIn(max = 520.dp).fillMaxWidth())
                                 }
                             }
                         }
                     }
                 }
+                if (brandInFlight) PopcornLaunchMotion(brandBounds, { brandInFlight = false }, Modifier.matchParentSize())
             }
         }
     }
 }
 
 @Composable
-private fun TopBar(page: LibraryPage, onSearch: () -> Unit) {
+private fun TopBar(
+    page: LibraryPage, brandHidden: Boolean, onBrandBounds: (Rect, Rect) -> Unit,
+    onRefresh: () -> Unit, onSearch: () -> Unit,
+) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (page == LibraryPage.HOME) {
-            androidx.compose.foundation.Image(painterResource(R.drawable.popcorn_logo), null, Modifier.size(29.dp))
-            Spacer(Modifier.width(7.dp))
+            Box(Modifier.weight(1f)) { PopcornBrandHeader(onBounds = onBrandBounds, hidden = brandHidden) }
+        } else {
+            Text(page.title, Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text(if (page == LibraryPage.HOME) "Popcorn" else page.title,
-            Modifier.weight(1f).semantics { heading() },
-            style = if (page == LibraryPage.HOME) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
+            Icon(painterResource(R.drawable.cinema_refresh), "Refresh library", Modifier.size(22.dp))
+        }
         IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
             Icon(painterResource(R.drawable.cinema_search), "Search", Modifier.size(24.dp))
         }
@@ -255,4 +307,10 @@ private fun Destination(page: LibraryPage, selected: Boolean, modifier: Modifier
             color = if (selected) color.onSurface else color.onSurfaceVariant,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
+}
+
+@Composable
+private fun LibraryRefresh(available: Boolean, scanning: Boolean, refresh: () -> Unit, content: @Composable () -> Unit) {
+    if (available) PopcornRefreshLayout(scanning, refresh, Modifier.fillMaxSize(), content)
+    else content()
 }

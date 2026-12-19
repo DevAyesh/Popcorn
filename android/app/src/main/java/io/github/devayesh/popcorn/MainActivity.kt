@@ -3,6 +3,9 @@ package io.github.devayesh.popcorn
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
+import android.content.res.Resources
+import android.widget.FrameLayout
 import android.content.res.Configuration
 import android.provider.DocumentsContract
 import android.view.View
@@ -34,6 +37,8 @@ class MainActivity : ComponentActivity() {
     private var player: ExoPlayer? = null
     private lateinit var library: LibraryScreen
     private lateinit var root: LinearLayout
+    private lateinit var themeWipe: ThemeWipeController
+    private var activeAppearance = "system"
     private lateinit var palette: Palette
     private var lightMode = false
     private val videoArtwork by lazy { VideoArtwork(this) }
@@ -54,7 +59,7 @@ class MainActivity : ComponentActivity() {
             if (previous != null && previous != uri) runCatching {
                 contentResolver.releasePersistableUriPermission(previous, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            refresh()
+            refresh(force = true)
         }
     }
 
@@ -66,13 +71,18 @@ class MainActivity : ComponentActivity() {
             "dark" -> false
             else -> systemLight
         }
+        activeAppearance = appearance
         lightMode = light
         palette = cinemaViewPalette(dark = !light)
-        configureCinemaLaunch(this, light, preference = appearance, fresh = savedInstanceState == null)
+        val firstHome = savedInstanceState == null && cinemaSignatureMotionEnabled(this)
+        configureCinemaLaunch(this, light, preference = appearance, fresh = savedInstanceState == null,
+            signatureHandoff = firstHome)
         super.onCreate(savedInstanceState)
         val ui = PopcornUi(this, palette)
         val cinema = PopcornUi(this, PopcornTokens.dark)
         root = ui.column().apply { setBackgroundColor(palette.velvet) }
+        val host = FrameLayout(this).apply { addView(root, FrameLayout.LayoutParams(-1, -1)) }
+        themeWipe = ThemeWipeController(host) { ui.motionEnabled() }
         setBars(playing = false)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val space = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -85,12 +95,36 @@ class MainActivity : ComponentActivity() {
             model = ViewModelProvider(this)[CinemaLibraryModel::class.java],
             dark = !light,
             appearance = appearance,
+            launchBrand = firstHome && page == LibraryPage.HOME,
             choose = { picker.launch(null) },
-            refresh = ::refresh,
-            setAppearance = { next ->
-                if (next != appearance) {
-                    preferences.edit().putString("theme", next).apply()
-                    recreate()
+            refresh = { refresh() },
+            setAppearance = { next, origin ->
+                if (next != activeAppearance) {
+                    val nextLight = when (next) {
+                        "light" -> true
+                        "dark" -> false
+                        else -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
+                    }
+                    val changed = lightMode != nextLight
+                    val apply = {
+                        activeAppearance = next
+                        preferences.edit().putString("theme", next).apply()
+                        lightMode = nextLight
+                        palette = cinemaViewPalette(dark = !nextLight)
+                        setTheme(if (nextLight) R.style.PopcornLightTheme else R.style.PopcornDarkTheme)
+                        if (Build.VERSION.SDK_INT >= 31) splashScreen.setSplashScreenTheme(when (next) {
+                            "light" -> R.style.CinemaLightSplash
+                            "dark" -> R.style.CinemaDarkSplash
+                            else -> Resources.ID_NULL
+                        })
+                        root.setBackgroundColor(palette.velvet)
+                        library.updateAppearance(next, !nextLight)
+                    }
+                    if (changed) themeWipe.reveal(origin, apply = apply, onFinished = { setBars(playing = false) })
+                    else {
+                        apply()
+                        setBars(playing = false)
+                    }
                 }
             },
             resumeAt = { preferences.getLong("resume:${it.uri}", 0L) },
@@ -112,7 +146,7 @@ class MainActivity : ComponentActivity() {
         cinemaPlayer = CinemaPlayer(this, cinema, onBack = ::closeVideo, onFullscreen = ::fullscreen)
         root.addView(library.view, LinearLayout.LayoutParams(-1, -1))
         root.addView(cinemaPlayer.view, LinearLayout.LayoutParams(-1, -1))
-        setContentView(root)
+        setContentView(host)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (expanded) fullscreen(false)
@@ -141,7 +175,8 @@ class MainActivity : ComponentActivity() {
         ViewCompat.requestApplyInsets(root)
     }
 
-    private fun refresh() {
+    private fun refresh(force: Boolean = false) {
+        if (!force && library.isScanning) return
         scanTask?.cancel(true)
         val generation = ++scanGeneration
         val uri = preferences.getString("folder", null)?.let(Uri::parse)
@@ -164,7 +199,7 @@ class MainActivity : ComponentActivity() {
                     }
                     library.update(films, message, folderName = folderName)
                 }.onFailure {
-                    library.update(emptyList(), "Could not scan this folder. Choose it again to restore access.", folderName = folderName)
+                    library.update(emptyList(), "Could not scan this folder. Choose it again to restore access.", folderName = folderName, preserve = true)
                 }
             }
         }
@@ -272,6 +307,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        if (::themeWipe.isInitialized) themeWipe.close()
+        if (::library.isInitialized) library.cancelLaunch()
         releaseVideo()
         super.onStop()
     }
@@ -288,6 +325,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (::themeWipe.isInitialized) themeWipe.close()
         scanTask?.cancel(true)
         scanner.shutdownNow()
         videoArtwork.close()
