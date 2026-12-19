@@ -137,7 +137,7 @@ internal fun CinemaArtworkContent(
             )
             Crossfade(
                 targetState = image,
-                animationSpec = tween<ImageBitmap?>(200),
+                animationSpec = tween<Float>(200),
                 modifier = Modifier.fillMaxSize(),
                 label = "Artwork",
             ) { target ->
