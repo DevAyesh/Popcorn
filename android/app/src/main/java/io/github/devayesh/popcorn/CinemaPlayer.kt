@@ -379,7 +379,7 @@ internal class CinemaPlayer(
         ImageButton(context).apply {
             val shape = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(if (primary) colors.kernel else 0x96000000.toInt())
+                setColor(if (primary) this@CinemaPlayer.colors.kernel else 0x96000000.toInt())
             }
             background = RippleDrawable(ColorStateList.valueOf(if (primary) 0x33000000 else 0x55FFFFFF), shape, null)
             setPadding(dp(13), dp(13), dp(13), dp(13))

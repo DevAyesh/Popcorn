@@ -173,7 +173,7 @@ internal class PlaybackMenu(
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 cornerRadii = floatArrayOf(dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), 0f, 0f, 0f, 0f)
-                setColor(colors.curtain)
+                setColor(this@PlaybackMenu.colors.curtain)
             }
             setPadding(0, dp(8), 0, dp(12))
             addView(LinearLayout(cinema).apply {

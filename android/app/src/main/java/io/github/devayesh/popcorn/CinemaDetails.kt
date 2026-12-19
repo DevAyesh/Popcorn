@@ -66,7 +66,7 @@ internal class CinemaDetails(
         setPadding(0, dp(16), 0, 0)
     }
     private val header = ui.row().apply {
-        minHeight = dp(56)
+        minimumHeight = dp(56)
         setPadding(dp(8), 0, dp(16), 0)
         setBackgroundColor(p.curtain)
         addView(ui.iconButton(R.drawable.cinema_back, "Back") { back() },
@@ -229,7 +229,7 @@ internal class CinemaDetails(
     }
 
     private fun episodeRow(item: Film) = ui.row().apply {
-        minHeight = dp(68)
+        minimumHeight = dp(68)
         setPadding(0, dp(8), 0, dp(8))
         val info = LibraryRules.episodeInfo(item.name)
         val position = resumeAt(item).coerceAtLeast(0L)
@@ -240,7 +240,7 @@ internal class CinemaDetails(
             if (isWatched(item)) "Watched" else position.takeIf { it > 0 }?.let { "Resume at ${time(it)}" }
         )
         val body = ui.row().apply {
-            minHeight = dp(52)
+            minimumHeight = dp(52)
             isFocusable = true
             contentDescription = (listOf(headline) + extra).joinToString(", ")
             background = ui.ripple(8)
