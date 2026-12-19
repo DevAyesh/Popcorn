@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
         val ui = PopcornUi(this, palette)
         val cinema = PopcornUi(this, PopcornTokens.dark)
         val animateLaunch = savedInstanceState == null && ui.motionEnabled()
-        if (animateLaunch && Build.VERSION.SDK_INT >= 31) installSplashExit(window)
+        if (animateLaunch && Build.VERSION.SDK_INT >= 31) installSplashExit(this)
         root = ui.column().apply { setBackgroundColor(palette.velvet) }
         setBars(playing = false)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->

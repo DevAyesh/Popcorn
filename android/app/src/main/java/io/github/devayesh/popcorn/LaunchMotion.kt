@@ -6,14 +6,14 @@ import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.view.View
-import android.view.Window
+import android.app.Activity
 import android.view.animation.DecelerateInterpolator
 import androidx.annotation.RequiresApi
 
 /** Animate the existing system splash out without delaying the activity's first frame. */
 @RequiresApi(31)
-internal fun installSplashExit(window: Window) {
-    window.splashScreen.setOnExitAnimationListener { splash ->
+internal fun installSplashExit(activity: Activity) {
+    activity.splashScreen.setOnExitAnimationListener { splash ->
         if (!ValueAnimator.areAnimatorsEnabled()) {
             splash.remove()
         } else {
