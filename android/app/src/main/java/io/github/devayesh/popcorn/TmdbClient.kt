@@ -3,6 +3,8 @@ package io.github.devayesh.popcorn
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
+import android.util.LruCache
+import java.io.File
 import android.os.Looper
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -14,7 +16,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
-internal class TmdbClient {
+internal class TmdbClient(cacheDirectory: File) {
     data class Metadata(val title: String, val year: String, val rating: Double, val description: String, val poster: Bitmap?)
     data class Response<T>(val value: T? = null, val note: String? = null)
 
@@ -22,6 +24,21 @@ internal class TmdbClient {
     private val work = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(12))
     private val validPoster = Regex("/[a-zA-Z0-9_-]{1,160}\\.(?:jpg|jpeg|png)")
     private class HttpFailure(val status: Int) : IOException()
+    private val disk = TmdbDiskCache(cacheDirectory)
+    private data class Memory(val response: Response<Metadata>, val retryAt: Long)
+    private val memory = object : LruCache<String, Memory>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Memory) = (value.response.value?.poster?.byteCount ?: 0) + 6000
+    }
+    private val pending = mutableMapOf<String, MutableList<(Response<Metadata>) -> Unit>>()
+    @Volatile private var generation = 0
+    @Volatile private var blockedUntil = 0L
+
+    fun invalidate() {
+        generation++
+        blockedUntil = 0L
+        pending.clear()
+        memory.evictAll()
+    }
 
     fun test(key: String, done: (Response<Boolean>) -> Unit) = submit(done) {
         val data = json("authentication", key)
@@ -29,9 +46,67 @@ internal class TmdbClient {
         else Response(note = "TMDB did not accept this key.")
     }
 
-    fun find(film: Film, key: String, done: (Response<Metadata>) -> Unit) = submit(done) {
+    fun find(film: Film, key: String, done: (Response<Metadata>) -> Unit) {
         val query = TmdbQuery.title(film.name, film.episode)
-        if (query.text.isBlank()) return@submit Response(note = "No usable title found in the filename.")
+        if (query.text.isBlank()) {
+            done(Response(note = "No usable title found in the filename."))
+            return
+        }
+        val id = TmdbRefreshPolicy.identity(film.episode, query)
+        val now = System.currentTimeMillis()
+        memory.get(id)?.takeIf { now < it.retryAt }?.let { done(it.response); return }
+        pending[id]?.let {
+            if (it.size < 16) it.add(done)
+            return
+        }
+        if (pending.size >= TmdbRefreshPolicy.MAX_PENDING) {
+            done(Response(note = "Still loading other titles. Reopen Details in a moment to retry."))
+            return
+        }
+        pending[id] = mutableListOf(done)
+        val requestGeneration = generation
+        submit({ response: Response<Memory> ->
+            if (requestGeneration == generation) {
+                val value = response.value
+                if (value != null) memory.put(id, value)
+                pending.remove(id)?.forEach { it(value?.response ?: Response(note = response.note)) }
+            }
+        }) {
+            val saved = disk.read(id)
+            val fetched = System.currentTimeMillis()
+            val result = when {
+                requestGeneration != generation -> Memory(Response(note = "TMDB settings changed."), fetched)
+                saved != null && TmdbRefreshPolicy.fresh(saved.fetched, fetched) ->
+                    Memory(Response(saved.value), saved.fetched + TmdbRefreshPolicy.FRESH_MS)
+                blockedUntil > fetched ->
+                    Memory(Response(saved?.value, "TMDB lookups are paused. Check the key or try again later."), blockedUntil)
+                else -> {
+                    val online = try {
+                        lookup(film, query, key)
+                    } catch (e: HttpFailure) {
+                        if (requestGeneration == generation && e.status in setOf(401, 403, 429)) {
+                            blockedUntil = fetched + TmdbRefreshPolicy.RETRY_MS
+                        }
+                        Response(note = if (e.status in 401..403) "TMDB rejected this key. Check Settings."
+                            else "TMDB couldn’t refresh this title right now.")
+                    } catch (_: Exception) {
+                        if (requestGeneration == generation) blockedUntil = fetched + TmdbRefreshPolicy.RETRY_MS
+                        Response(note = "Couldn’t reach TMDB. Local playback still works.")
+                    }
+                    val metadata = online.value
+                    if (metadata != null) {
+                        if (requestGeneration == generation) disk.write(id, metadata, fetched)
+                        Memory(online, fetched + TmdbRefreshPolicy.FRESH_MS)
+                    } else Memory(Response(saved?.value, online.note), fetched +
+                        if (online.note?.startsWith("No exact") == true || online.note?.startsWith("Multiple") == true)
+                            TmdbRefreshPolicy.FRESH_MS else TmdbRefreshPolicy.RETRY_MS)
+                }
+            }
+            Response(result)
+        }
+    }
+
+    private fun lookup(film: Film, query: TmdbQuery.Title, key: String): Response<Metadata> {
         val endpoint = if (film.episode) "search/tv" else "search/movie"
         val year = query.year?.let { "&year=$it" }.orEmpty()
         val results = json("$endpoint?query=${encode(query.text)}&include_adult=false$year", key).optJSONArray("results")
@@ -45,7 +120,7 @@ internal class TmdbClient {
                     (query.year == null || item.optString(dateField).startsWith(query.year.toString()))
             }
         val data = candidates.singleOrNull()
-            ?: return@submit Response(note = if (candidates.isEmpty()) "No exact TMDB match. Your local video is unchanged."
+            ?: return Response(note = if (candidates.isEmpty()) "No exact TMDB match. Your local video is unchanged."
                 else "Multiple TMDB matches. No title was selected automatically.")
         val poster = data.optString("poster_path").takeIf(validPoster::matches)?.let { path ->
             runCatching {
@@ -53,7 +128,7 @@ internal class TmdbClient {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             }.getOrNull()
         }
-        Response(Metadata(data.optString(nameField), data.optString(dateField).take(4),
+        return Response(Metadata(data.optString(nameField), data.optString(dateField).take(4),
             data.optDouble("vote_average", 0.0), data.optString("overview").take(2500), poster))
     }
 

@@ -30,7 +30,7 @@ For interactive automation, [agent-device](https://github.com/callstack/agent-de
 can inspect the running app and system picker on a connected device. It is not
 an app dependency.
 
-This preview does not include automatic TMDB library enrichment, TV-season
+This preview does not include TMDB manual matching, TV-season
 grouping, watched tracking, or desktop mpv codec parity. The desktop build is
 unchanged. This project follows the repository's [GPL-3.0 license](../LICENSE).
 
@@ -60,11 +60,13 @@ save the key there; saving first verifies it with TMDB. You can remove it
 at any time. The key is stored in app-private preferences with backup
 disabled. Never share the key in a screenshot or commit.
 
-For a local video, open **Details → Load TMDB details**. After this explicit
-action the app sends the cleaned title and optional release year to TMDB
-over HTTPS. It shows a poster, rating and description for a unique exact
-match. It does not upload your video files or scan your library over the
-network. Lookup errors do not prevent playback.
+With a saved key, Popcorn automatically looks up visible library cards and
+the selected video in **Details**. It sends the cleaned title and optional
+release year to TMDB over HTTPS. Unique exact matches provide poster, rating
+and description. Cached results stay available offline until Android clears
+the cache; old matches are refreshed as you browse. No video files are
+uploaded, and local playback still works if TMDB is unavailable. Remove the
+key in Settings to stop automatic lookups.
 
 During playback, use the 10-second skip buttons and the **Playback** menu
 for speed, fit, audio tracks, supported embedded subtitles, mute, and

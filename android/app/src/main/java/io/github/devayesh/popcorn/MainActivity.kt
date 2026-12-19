@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: LinearLayout
     private lateinit var palette: Palette
     private val videoArtwork by lazy { VideoArtwork(this) }
-    private val tmdb by lazy { TmdbClient() }
+    private val tmdb by lazy { TmdbClient(java.io.File(cacheDir, "tmdb-catalog")) }
     private lateinit var playbackHeader: LinearLayout
     private lateinit var playbackActions: LinearLayout
     private var expanded = false
@@ -90,7 +90,10 @@ class MainActivity : ComponentActivity() {
             artwork = videoArtwork,
             tmdb = tmdb,
             savedKey = { preferences.getString("tmdb_key", null) },
-            saveKey = { key -> preferences.edit().putString("tmdb_key", key).apply() },
+            saveKey = { key ->
+                preferences.edit().putString("tmdb_key", key).apply()
+                tmdb.invalidate()
+            },
             play = { film ->
                 selected = film
                 showVideo()

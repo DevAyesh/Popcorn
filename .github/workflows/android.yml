@@ -39,3 +39,38 @@ jobs:
           name: popcorn-android-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  android-device:
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: 'false'
+      - uses: actions/download-artifact@v4
+        with:
+          name: popcorn-android-debug
+          path: android/app/build/outputs/apk/debug
+      - name: Verify on an Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          working-directory: android
+          script: python3 tools/device_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: popcorn-android-screenshots
+          path: android/device-evidence/
+          if-no-files-found: ignore

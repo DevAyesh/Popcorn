@@ -1,0 +1,23 @@
+package io.github.devayesh.popcorn
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class TmdbRefreshPolicyTest {
+    @Test fun refreshesAtTheBoundaryAndAfterClockRollback() {
+        val now = 2 * TmdbRefreshPolicy.FRESH_MS
+        assertTrue(TmdbRefreshPolicy.fresh(now, now))
+        assertTrue(TmdbRefreshPolicy.fresh(now - TmdbRefreshPolicy.FRESH_MS + 1, now))
+        assertFalse(TmdbRefreshPolicy.fresh(now - TmdbRefreshPolicy.FRESH_MS, now))
+        assertFalse(TmdbRefreshPolicy.fresh(now + 1, now))
+    }
+
+    @Test fun ignoresReleaseNoiseAndSeparatesRemakesAndMediaTypes() {
+        val title = TmdbQuery.title("Dune.2021.1080p.mkv", false)
+        assertEquals(TmdbRefreshPolicy.identity(false, title),
+            TmdbRefreshPolicy.identity(false, TmdbQuery.title("Dune (2021).mp4", false)))
+        assertNotEquals(TmdbRefreshPolicy.identity(false, title),
+            TmdbRefreshPolicy.identity(false, TmdbQuery.Title("Dune", 1984)))
+        assertNotEquals(TmdbRefreshPolicy.identity(false, title), TmdbRefreshPolicy.identity(true, title))
+    }
+}

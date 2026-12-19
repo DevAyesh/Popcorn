@@ -14,6 +14,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.widget.doAfterTextChanged
+import androidx.drawerlayout.widget.DrawerLayout
+import androidx.core.view.GravityCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
@@ -41,7 +43,12 @@ internal class LibraryScreen(
 ) {
     private val colors = ui.palette
     private val dp = ui.dp
-    val view = ui.column()
+    private val content = ui.column().apply { setBackgroundColor(colors.velvet) }
+    val view = DrawerLayout(context)
+    private val sections = ui.column().apply {
+        setBackgroundColor(colors.curtain)
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+    }
     var page = initialPage
         private set
     var query = startQuery
@@ -56,7 +63,6 @@ internal class LibraryScreen(
     private val settingsStatus = ui.label("", 14, colors.smoke)
     private val cards = Cards()
     private val spanCount = (context.resources.configuration.screenWidthDp / 150).coerceIn(2, 6)
-    private val sections = ui.row().apply { setPadding(dp(16), 0, dp(16), dp(6)) }
     private val search = EditText(context).apply {
         hint = "Search your library"
         setSingleLine(true)
@@ -75,21 +81,21 @@ internal class LibraryScreen(
     }
 
     init {
-        view.isFocusableInTouchMode = true
-        view.addView(ui.row().apply {
+        content.isFocusableInTouchMode = true
+        content.addView(ui.row().apply {
+            addView(ui.button("☰") { view.openDrawer(GravityCompat.START) }.apply { contentDescription = "Open menu" })
             setPadding(dp(16), dp(6), dp(16), dp(6))
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.popcorn_logo)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(dp(36), dp(36)))
             addView(ui.label("Popcorn", 29, heading = true), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(ui.button("Settings", active = page == LibraryPage.SETTINGS) { open(LibraryPage.SETTINGS) })
+
         })
-        view.addView(sections)
-        view.addView(search, LinearLayout.LayoutParams(-1, dp(48)).apply {
+        content.addView(search, LinearLayout.LayoutParams(-1, dp(48)).apply {
             setMargins(dp(16), 0, dp(16), dp(8))
         })
-        view.addView(status, LinearLayout.LayoutParams(-1, -2).apply {
+        content.addView(status, LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(dp(18), 0, dp(18), dp(8))
         })
         ViewCompat.setAccessibilityLiveRegion(status, ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE)
@@ -101,14 +107,23 @@ internal class LibraryScreen(
             }
         }
         grid.adapter = cards
-        view.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
+        content.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
         settings.addView(settingsContent())
-        view.addView(settings, LinearLayout.LayoutParams(-1, 0, 1f))
-        view.requestFocus()
+        content.addView(settings, LinearLayout.LayoutParams(-1, 0, 1f))
+        view.addView(content, DrawerLayout.LayoutParams(-1, -1))
+        view.addView(ScrollView(context).apply { addView(sections) },
+            DrawerLayout.LayoutParams(dp(minOf(300, (context.resources.configuration.screenWidthDp - 52).coerceAtLeast(200))),
+                -1, GravityCompat.START))
+        view.setDrawerTitle(GravityCompat.START, "Popcorn navigation")
+        content.requestFocus()
         renderPage()
     }
 
     fun back(): Boolean {
+        if (view.isDrawerVisible(GravityCompat.START)) {
+            view.closeDrawer(GravityCompat.START)
+            return true
+        }
         if (page != LibraryPage.HOME) {
             open(LibraryPage.HOME)
             return true
@@ -133,18 +148,27 @@ internal class LibraryScreen(
     }
 
     private fun open(next: LibraryPage) {
+        view.closeDrawer(GravityCompat.START)
         if (next == page) return
         page = next
         search.clearFocus()
-        view.requestFocus()
+        content.requestFocus()
         renderPage()
     }
 
     private fun renderPage() {
         sections.removeAllViews()
-        for (tab in LibraryPage.entries.filter { it != LibraryPage.SETTINGS }) {
-            val button = ui.button(tab.title, active = tab == page) { open(tab) }
-            sections.addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
+        sections.addView(ui.row().apply {
+            addView(ImageView(context).apply { setImageResource(R.drawable.popcorn_logo) },
+                LinearLayout.LayoutParams(dp(40), dp(40)))
+            addView(ui.label("Popcorn", 27, heading = true))
+        })
+        sections.addView(ui.label("YOUR LIBRARY", 12, colors.smoke, heading = true), space())
+        for (tab in LibraryPage.entries) {
+            sections.addView(ui.button(tab.title, active = tab == page) { open(tab) }.apply {
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                setPadding(dp(16), 0, dp(12), 0)
+            }, space())
         }
         val onSettings = page == LibraryPage.SETTINGS
         search.visibility = if (onSettings) View.GONE else View.VISIBLE
@@ -219,11 +243,22 @@ internal class LibraryScreen(
     }
 
     private fun art(film: Film, sub: String, wide: Boolean) =
-        ui.artwork(film.title, sub, wide) { artwork.bind(it, film.uri) }
+        ui.artwork(film.title, sub, wide, loadPreview = { artwork.bind(it, film.uri) },
+            loadPoster = { image ->
+                val key = savedKey()
+                if (key != null) {
+                    val target = java.lang.ref.WeakReference(image)
+                    image.post {
+                        if (image.isAttachedToWindow && savedKey() == key) tmdb.find(film, key) { result ->
+                            if (savedKey() == key) result.value?.poster?.let { target.get()?.setImageBitmap(it) }
+                        }
+                    }
+                }
+            })
 
     private fun tmdbSettings() = ui.panel().apply {
         addView(ui.label("TMDB", 23, heading = true))
-        addView(ui.label("Optional posters and details. Only a title and year are sent when you choose Load TMDB details.",
+        addView(ui.label("Optional posters and details. With a saved key, Popcorn automatically sends titles and years as you browse. It never uploads videos.",
             14, colors.smoke), space())
         val state = ui.label(if (savedKey() != null) "A key is saved." else "No key is saved.", 14, colors.smoke)
         val input = EditText(context).apply {
@@ -299,23 +334,23 @@ internal class LibraryScreen(
             .setNegativeButton("Cancel", null)
             .setPositiveButton(if (resumeAt(film) > 0) "Resume" else "Play") { _, _ -> play(film) }
             .create()
-        if (savedKey() != null) {
+        val key = savedKey()
+        if (key != null) {
             val details = ui.column()
-            val lookup = ui.button("Load TMDB details") {}
-            lookup.setOnClickListener {
-                val key = savedKey() ?: return@setOnClickListener
-                lookup.isEnabled = false
+            panel.addView(details, space())
+            fun load() {
                 details.removeAllViews()
-                details.addView(ui.label("Looking up this title…", 14, colors.smoke))
+                details.addView(ui.label("Loading TMDB details…", 14, colors.smoke))
                 tmdb.find(film, key) { response ->
-                    if (!dialog.isShowing) return@find
+                    if (!dialog.isShowing || savedKey() != key) return@find
                     details.removeAllViews()
                     val data = response.value
                     if (data == null) {
                         details.addView(ui.label(response.note.orEmpty(), 14, colors.smoke))
-                        lookup.isEnabled = true
+                        if (response.note?.startsWith("Still loading") == true) {
+                            details.addView(ui.button("Retry", action = ::load), space())
+                        }
                     } else {
-                        lookup.visibility = View.GONE
                         data.poster?.let { bitmap ->
                             details.addView(ImageView(context).apply {
                                 setImageBitmap(bitmap)
@@ -331,8 +366,7 @@ internal class LibraryScreen(
                     }
                 }
             }
-            panel.addView(lookup, space())
-            panel.addView(details, space())
+            dialog.setOnShowListener { load() }
         }
         dialog.show()
     }

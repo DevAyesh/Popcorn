@@ -1,0 +1,13 @@
+package io.github.devayesh.popcorn
+
+internal object TmdbRefreshPolicy {
+    const val FRESH_MS = 24L * 60 * 60 * 1000
+    const val RETRY_MS = 5L * 60 * 1000
+    const val MAX_PENDING = 12
+    const val MAX_DISK_ENTRIES = 80
+
+    fun fresh(fetchedAt: Long, now: Long) = (now - fetchedAt) in 0 until FRESH_MS
+
+    fun identity(isTv: Boolean, title: TmdbQuery.Title) =
+        "${if (isTv) "tv" else "movie"}:${title.year ?: ""}:${TmdbQuery.normalize(title.text)}"
+}

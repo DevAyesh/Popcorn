@@ -4,3 +4,6 @@
 **/build/
 local.properties
 *.iml
+
+device-evidence/
+__pycache__/

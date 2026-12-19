@@ -73,14 +73,17 @@ internal class PopcornUi(private val context: Context, val palette: Palette) {
         setPadding(dp(16), dp(16), dp(16), dp(16))
     }
 
-    fun artwork(title: String, sub: String, hero: Boolean, loadPreview: ((ImageView) -> Unit)? = null) = FrameLayout(context).apply {
+    fun artwork(
+        title: String, sub: String, hero: Boolean, loadPreview: ((ImageView) -> Unit)? = null,
+        loadPoster: ((ImageView) -> Unit)? = null
+    ) = FrameLayout(context).apply {
         background = surface(PopcornTokens.dark.velvet, if (hero) 18 else 10)
         clipToOutline = true
         addView(ArtworkView(context, title), FrameLayout.LayoutParams(-1, -1))
-        if (loadPreview != null) addView(ImageView(context).apply {
+        for (load in listOfNotNull(loadPreview, loadPoster)) addView(ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            loadPreview(this)
+            load(this)
         }, FrameLayout.LayoutParams(-1, -1))
         val info = column().apply {
             setPadding(dp(12), dp(16), dp(12), dp(10))
