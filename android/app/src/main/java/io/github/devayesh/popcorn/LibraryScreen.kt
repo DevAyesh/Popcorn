@@ -150,10 +150,17 @@ internal class LibraryScreen(
 
     private fun open(next: LibraryPage) {
         if (next == page) return
+        val direction = if (next.ordinal > page.ordinal) 1 else -1
+        for (surface in listOf(grid, settings)) {
+            surface.animate().cancel()
+            surface.alpha = 1f
+            surface.translationX = 0f
+        }
         page = next
         search.clearFocus()
         content.requestFocus()
         renderPage()
+        ui.slidePage(if (next == LibraryPage.SETTINGS) settings else grid, direction)
     }
 
     private fun renderPage() {
@@ -366,7 +373,7 @@ internal class LibraryScreen(
         dialog.show()
     }
 
-    private fun poster(film: Film, wide: Boolean = false) = ui.column().apply {
+    private fun poster(film: Film, wide: Boolean = false) = ui.motionCard().apply {
         val resume = progress(film)
         val type = subtitle(film)
         isFocusable = true

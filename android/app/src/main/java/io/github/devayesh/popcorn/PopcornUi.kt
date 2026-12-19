@@ -1,5 +1,6 @@
 package io.github.devayesh.popcorn
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
@@ -11,9 +12,12 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
+import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -67,6 +71,40 @@ internal class PopcornUi(private val context: Context, val palette: Palette) {
             imageTintList = ColorStateList.valueOf(color)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
+
+    private fun motionEnabled(): Boolean =
+        if (Build.VERSION.SDK_INT >= 26) ValueAnimator.areAnimatorsEnabled()
+        else Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+
+    fun slidePage(view: View, direction: Int) {
+        val enabled = motionEnabled()
+        val trailing = if (view.layoutDirection == View.LAYOUT_DIRECTION_RTL) -1 else 1
+        view.translationX = if (enabled) (dp(16) * direction * trailing).toFloat() else 0f
+        view.alpha = if (enabled) 0.65f else 1f
+        if (enabled) view.animate().translationX(0f).alpha(1f)
+            .setDuration(180).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    fun motionCard() = object : LinearLayout(context) {
+        override fun drawableStateChanged() {
+            super.drawableStateChanged()
+            // Let View handle taps, scroll cancellation, keyboard, and accessibility.
+            if (!isLaidOut) return
+            val previous = aim
+            aim = if (isPressed && motionEnabled()) 0.965f else 1f
+            if (aim == previous) return
+            animate().cancel()
+            if (motionEnabled()) animate().scaleX(aim).scaleY(aim)
+                .setDuration(if (isPressed) 85 else 145)
+                .setInterpolator(DecelerateInterpolator()).start()
+            else {
+                scaleX = 1f
+                scaleY = 1f
+            }
+        }
+
+        private var aim = 1f
+    }.apply { orientation = LinearLayout.VERTICAL }
 
     fun dockTab(
         title: String, shortTitle: String, @androidx.annotation.DrawableRes resource: Int,

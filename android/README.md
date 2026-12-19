@@ -80,3 +80,6 @@ Both modes use the same navigation and frosted panels, tinting the soft
 highlights and surfaces against their own Film Noir palettes. The player
 stays dark in either mode. The Android emulator check captures the same
 library and settings in light and dark mode before delivery.
+
+Tab content slides briefly and video cards compress on press. Both effects follow
+Android's animator setting and are skipped when animations are disabled.

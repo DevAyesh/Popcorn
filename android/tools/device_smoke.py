@@ -68,6 +68,7 @@ def shot(name):
 
 
 try:
+    adb("shell", "settings", "put", "global", "animator_duration_scale", "1")
     fixtures = Path(__file__).parent / "fixtures"
     media = {
         "popcorn-qa.mp4": "Popcorn QA Demo.mp4",
@@ -150,9 +151,18 @@ try:
     must("Popcorn QA Demo, Movie, Resume at", prefix=True)
     shot("08-resume-light")
     movies("09-movies-light")
-    print("Verified folder picker, dock-only navigation, card details, playback, resume, and both themes.")
+    adb("shell", "settings", "put", "global", "animator_duration_scale", "0")
+    click("TV Shows tab")
+    tap(must("Night Shift S01E02, Episode", prefix=True))
+    must("Night Shift S01E02.mp4")
+    click("Cancel")
+    movies("10-movies-reduced-motion")
+    print("Verified folder picker, dock-only navigation, card details, playback, resume, both themes, "
+          "and navigation with animations disabled.")
 except Exception as exc:
     print(exc, file=sys.stderr)
     shot("failure")
     (OUT / "logcat.txt").write_bytes(adb("logcat", "-d", "-t", "400"))
     raise
+finally:
+    adb("shell", "settings", "put", "global", "animator_duration_scale", "1")
