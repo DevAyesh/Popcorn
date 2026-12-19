@@ -16,6 +16,8 @@ from xml.etree import ElementTree as ET
 
 PACKAGE = "io.github.devayesh.popcorn"
 ACTIVITY = PACKAGE + "/.MainActivity"
+BASELINE_SHA = "a83314eda1bb7a282daba1bab53e3e50255b7c93"
+VIDEO_SURFACE = "Video. Show or hide playback controls"
 OUT = Path("device-evidence")
 OUT.mkdir(exist_ok=True)
 PREFS = "shared_prefs/popcorn.xml"
@@ -37,12 +39,29 @@ def record_result(key, value, detail=None):
 
 
 def state():
-    shell("uiautomator", "dump", "/sdcard/popcorn-ui.xml", timeout=16)
-    return ET.fromstring(shell("cat", "/sdcard/popcorn-ui.xml"))
+    path = "/sdcard/popcorn-ui.xml"
+    # UIAutomator can return a successful process status without writing a new
+    # hierarchy. Never tap bounds from an older screen in that case.
+    shell("rm", "-f", path)
+    shell("uiautomator", "dump", path, timeout=16)
+    return ET.fromstring(shell("cat", path))
 
 
 def labels(node):
     return (node.get("text", ""), node.get("content-desc", ""))
+
+
+def first_match(tree, names, prefix=False, clickable=False, contains=False):
+    eligible = []
+    for node in tree.iter("node"):
+        if node.get("enabled") != "true" or (clickable and node.get("clickable") != "true"):
+            continue
+        if any(v.casefold() == name.casefold() or
+               (prefix and v.casefold().startswith(name.casefold())) or
+               (contains and name.casefold() in v.casefold())
+               for name in names for v in labels(node)):
+            eligible.append(node)
+    return max(eligible, key=lambda n: n.get("clickable") == "true", default=None)
 
 
 def find(names, seconds=14, prefix=False, clickable=False, contains=False):
@@ -53,17 +72,9 @@ def find(names, seconds=14, prefix=False, clickable=False, contains=False):
             tree = state()
         except (subprocess.SubprocessError, ET.ParseError):
             continue
-        eligible = []
-        for node in tree.iter("node"):
-            if node.get("enabled") != "true" or (clickable and node.get("clickable") != "true"):
-                continue
-            if any(v.casefold() == name.casefold() or
-                   (prefix and v.casefold().startswith(name.casefold())) or
-                   (contains and name.casefold() in v.casefold())
-                   for name in names for v in labels(node)):
-                eligible.append(node)
-        if eligible:
-            return max(eligible, key=lambda n: n.get("clickable") == "true")
+        node = first_match(tree, names, prefix, clickable, contains)
+        if node is not None:
+            return node
     if tree is not None:
         (OUT / "last-view.xml").write_bytes(ET.tostring(tree, encoding="utf-8"))
     return None
@@ -190,42 +201,62 @@ def resume_values(root):
 
 
 def baseline_pass(path):
+    # Exercise the latest cinematic UI, not the old 0.8 dock/dialog selectors.
     adb("install", "-r", str(path))
     start_app()
     must("Your library is empty", "Choose folder")
     shot("before-01-empty")
     choose_media_folder()
+    settings_mode("Dark")
+    click("Home tab")
+    shot("before-06-home-dark")
     click("Movies tab")
+    must("Coastal Signal, Movie", prefix=True)
     must("Popcorn QA Demo, Movie", prefix=True)
     shot("before-02-movies-dark")
     click("TV Shows tab")
-    must("Night Shift S01E02, Episode", prefix=True)
+    must("Night Shift, TV series", prefix=True)
     shot("before-03-tv-dark")
+    open_series()
+    shot("before-series-details")
+    details_back()
     click("Movies tab")
     click("Popcorn QA Demo, Movie", prefix=True)
-    must("Popcorn QA Demo.mp4")
+    must("Details")
     shot("before-04-movie-details")
     click("Play")
-    must("Playback")
-    click("+10 s")
+    staged = verify_play_pause(advance_min=1)
+    play_control("Forward 10 seconds")
+    resumed = elapsed_time()
+    if not 9 <= resumed - staged <= 11:
+        raise RuntimeError(f"Cinematic baseline seek moved {resumed - staged}s instead of 10s")
     shot("before-05-player")
-    click("‹  Library", "‹ Library")
+    play_control("Back to library")
+    details_back()
     click("Home tab")
     must("Continue watching")
-    shot("before-06-home-dark")
-    click("Settings tab")
-    click("Switch to Light")
-    must("Switch to Dark")
+    shot("before-09-continue-watching")
+    settings_mode("Light")
+    selected = must("Light")
+    if selected.get("checked") != "true":
+        raise RuntimeError("Cinematic baseline did not select Light")
     shot("before-07-settings-light")
     click("Home tab")
     must("Continue watching")
     time.sleep(0.5)
     shot("before-08-home-light")
+    click("Movies tab")
+    must("Coastal Signal, Movie", prefix=True)
+    shot("before-10-movies-light")
+    click("TV Shows tab")
+    must("Night Shift, TV series", prefix=True)
+    shot("before-11-tv-light")
     force_stop()
     old = prefs()
     if preference(old, "theme") != "light" or not preference(old, "folder") or not any(resume_values(old).values()):
         raise RuntimeError("Baseline did not persist theme, SAF folder and playback resume point")
-    record_result("validated", "Pinned before build, real picker and playback", "fb1b695; same emulator and debug signer")
+    record_result("validated", "Pinned cinematic before build, picker, play/pause, seek and resume",
+                  BASELINE_SHA + "; same emulator and debug signer")
     return old
 
 
@@ -350,7 +381,7 @@ def after_start(candidate, old):
         raise RuntimeError(install)
     capture_launcher()
     capture_launch()
-    if old:
+    if old is not None:
         must("Continue watching")
         upgraded = prefs()
         for setting in ("theme", "folder"):
@@ -424,6 +455,24 @@ def search_pass():
     record_result("validated", "Search, filtering and clear action")
 
 
+def assert_media_file(name):
+    if find((name,), seconds=3) is not None:
+        return
+    # The Compose detail screen keeps storage information out of the artwork
+    # hierarchy by default; cinematic Views list it directly.
+    info = find(("File information",), seconds=3, prefix=True)
+    if info is None:
+        try:
+            info = scroll_find("File information", prefix=True)
+        except RuntimeError:
+            scroll_find(name)
+            return
+    # A merged Compose row may surface the text as a descendant. The tap
+    # still hits the real clickable row at those bounds.
+    tap(info)
+    scroll_find(name)
+
+
 def metadata_pass():
     # No live TMDB credentials or external network access are needed for these assertions.
     set_airplane(True)
@@ -438,14 +487,14 @@ def metadata_pass():
     shot("after-09-movie-details")
     scroll_find("View on IMDb")
     shot("after-movie-imdb")
-    scroll_find("Coastal Signal.mp4")
+    assert_media_file("Coastal Signal.mp4")
     details_back()
     tap(open_series())
     must("TMDB 7.6", contains=True)
     shot("after-11-episode-details")
     scroll_find("View on IMDb")
     shot("after-episode-imdb")
-    scroll_find("Night Shift S01E02.mp4")
+    assert_media_file("Night Shift S01E02.mp4")
     details_back()
     details_back()
     record_result("validated", "Cached movie 8.4, episode 7.6, IMDb buttons and unrated behavior", "Fictional offline fixtures; live TMDB credentials not tested")
@@ -458,12 +507,73 @@ def elapsed_time():
     return sum(n * 60 ** i for i, n in enumerate(reversed(parts)))
 
 
+def settle_paused():
+    """Pause a real autoplay or accept a paused/ended state before the seek.
+
+    On the previous Android 14 run, UIAutomator only got an idle hierarchy
+    after the media controls had hidden themselves. Do not poll for Pause
+    while the clock is emitting accessibility events.
+    """
+    surface = must(VIDEO_SURFACE, seconds=14)
+    x1, y1, x2, y2 = bounds(surface)
+    middle_x, middle_y = (x1 + x2) // 2, (y1 + y2) // 2
+    gutter_x = x1 + max(2, (x2 - x1) // 8)
+    for _ in range(3):
+        try:
+            snapshot = state()
+        except (subprocess.SubprocessError, ET.ParseError):
+            continue
+        pause = first_match(snapshot, ("Pause",), clickable=True)
+        play = first_match(snapshot, ("Play",), clickable=True)
+        if play is not None:
+            return play
+        if pause is not None:
+            tap(pause)
+        else:
+            # The previous dump showed the controls were hidden. Tap away
+            # from their center, let the confirmed single tap reveal them,
+            # and press the centered pause button before the next dump.
+            shell("input", "tap", str(gutter_x), str(middle_y))
+            time.sleep(0.40)
+            shell("input", "tap", str(middle_x), str(middle_y))
+        play = find(("Play",), seconds=3, clickable=True)
+        if play is not None:
+            return play
+    return must("Play", clickable=True)
+
+
+def verify_play_pause(advance_min=1):
+    """Exercise the real player rather than accepting the presence of icons."""
+    settle_paused()
+    # Move away from zero or a possibly near-end saved position. Some earlier
+    # captures restored the last second of a clip instead of a steady clock.
+    x1, y1, x2, y2 = bounds(must("Playback progress"))
+    shell("input", "tap", str(x1 + (x2 - x1) // 5), str((y1 + y2) // 2))
+    seek_start = elapsed_time()
+    if not 5 <= seek_start <= 25:
+        raise RuntimeError(f"Playback slider did not seek to the test window: {seek_start}s")
+    # Use the same real Play/Pause control's coordinates for both taps. This
+    # avoids asking the UIAutomator idle detector to sample a playing clock.
+    button = must("Play", clickable=True)
+    tap(button)
+    time.sleep(2.2)
+    tap(button)
+    must("Play", clickable=True)
+    stopped = elapsed_time()
+    time.sleep(1.1)
+    settled = elapsed_time()
+    if not advance_min <= stopped - seek_start <= 9 or settled != stopped:
+        raise RuntimeError(
+            f"Play/Pause clock did not advance then freeze: {seek_start}s -> {stopped}s -> {settled}s"
+        )
+    return settled
+
+
 def player_pass():
     click("Movies tab")
     click("Popcorn QA Demo, Movie", "Popcorn QA Demo", prefix=True)
     click("Resume", "Play")
-    # Verify controls are available to accessibility; pause previews without auto-hide.
-    play_control("Pause")
+    verify_play_pause()
     must("Playback progress")
     play_control("Back 10 seconds")
     prior = elapsed_time()
@@ -500,7 +610,7 @@ def player_pass():
     shot("after-13-continue-watching")
     if not any(resume_values(prefs()).values()):
         raise RuntimeError("No playback resume preference was saved")
-    record_result("validated", "Offline Media3 playback, seek, progress, audio/subtitles/speed controls, fullscreen, background and resume")
+    record_result("validated", "Offline Media3 clock advance/freeze, slider + seek accuracy, audio/subtitles/speed, fullscreen, background and resume")
 
 
 def switch_system_night(night):
