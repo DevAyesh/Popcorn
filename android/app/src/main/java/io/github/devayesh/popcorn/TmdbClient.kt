@@ -17,7 +17,10 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
 internal class TmdbClient(cacheDirectory: File) {
-    data class Metadata(val title: String, val year: String, val rating: Double, val description: String, val poster: Bitmap?)
+    data class Metadata(
+        val title: String, val year: String, val rating: Double?, val description: String,
+        val poster: Bitmap?, val imdbId: String?
+    )
     data class Response<T>(val value: T? = null, val note: String? = null)
 
     private val main = Handler(Looper.getMainLooper())
@@ -52,7 +55,8 @@ internal class TmdbClient(cacheDirectory: File) {
             done(Response(note = "No usable title found in the filename."))
             return
         }
-        val id = TmdbRefreshPolicy.identity(film.episode, query)
+        val episode = if (film.episode) TmdbQuery.episodeOf(film.name) else null
+        val id = TmdbRefreshPolicy.identity(film.episode, query, episode)
         val now = System.currentTimeMillis()
         memory.get(id)?.takeIf { now < it.retryAt }?.let { done(it.response); return }
         pending[id]?.let {
@@ -82,7 +86,7 @@ internal class TmdbClient(cacheDirectory: File) {
                     Memory(Response(saved?.value, "TMDB lookups are paused. Check the key or try again later."), blockedUntil)
                 else -> {
                     val online = try {
-                        lookup(film, query, key)
+                        lookup(query, episode, key)
                     } catch (e: HttpFailure) {
                         if (requestGeneration == generation && e.status in setOf(401, 403, 429)) {
                             blockedUntil = fetched + TmdbRefreshPolicy.RETRY_MS
@@ -106,30 +110,43 @@ internal class TmdbClient(cacheDirectory: File) {
         }
     }
 
-    private fun lookup(film: Film, query: TmdbQuery.Title, key: String): Response<Metadata> {
-        val endpoint = if (film.episode) "search/tv" else "search/movie"
+    private fun lookup(query: TmdbQuery.Title, episode: TmdbQuery.Episode?, key: String): Response<Metadata> {
+        val tv = episode != null
+        val endpoint = if (tv) "search/tv" else "search/movie"
         val year = query.year?.let { "&year=$it" }.orEmpty()
         val results = json("$endpoint?query=${encode(query.text)}&include_adult=false$year", key).optJSONArray("results")
-        val nameField = if (film.episode) "name" else "title"
-        val original = if (film.episode) "original_name" else "original_title"
-        val dateField = if (film.episode) "first_air_date" else "release_date"
+        val nameField = if (tv) "name" else "title"
+        val original = if (tv) "original_name" else "original_title"
+        val dateField = if (tv) "first_air_date" else "release_date"
         val normal = TmdbQuery.normalize(query.text)
         val candidates = (0 until (results?.length() ?: 0)).mapNotNull { results?.optJSONObject(it) }
             .filter { item ->
                 listOf(item.optString(nameField), item.optString(original)).any { TmdbQuery.normalize(it) == normal } &&
                     (query.year == null || item.optString(dateField).startsWith(query.year.toString()))
             }
-        val data = candidates.singleOrNull()
+        val match = candidates.singleOrNull()
             ?: return Response(note = if (candidates.isEmpty()) "No exact TMDB match. Your local video is unchanged."
                 else "Multiple TMDB matches. No title was selected automatically.")
-        val poster = data.optString("poster_path").takeIf(validPoster::matches)?.let { path ->
+        val id = match.optInt("id").takeIf { it > 0 } ?: return Response(note = "Missing TMDB title ID.")
+        val path = if (episode == null) "movie/$id" else "tv/$id/season/${episode.season}/episode/${episode.number}"
+        val data = json("$path?append_to_response=external_ids", key)
+        if (episode != null && (data.optInt("season_number", -1) != episode.season ||
+                data.optInt("episode_number", -1) != episode.number)) {
+            return Response(note = "No exact TMDB episode match.")
+        }
+        val imagePath = data.optString(if (tv) "still_path" else "poster_path").takeIf(validPoster::matches)
+            ?: match.optString("poster_path").takeIf(validPoster::matches)
+        val poster = imagePath?.let {
             runCatching {
-                val bytes = bytes("https://image.tmdb.org/t/p/w342$path", null, 2_000_000)
+                val bytes = bytes("https://image.tmdb.org/t/p/w342$it", null, 2_000_000)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             }.getOrNull()
         }
-        return Response(Metadata(data.optString(nameField), data.optString(dateField).take(4),
-            data.optDouble("vote_average", 0.0), data.optString("overview").take(2500), poster))
+        val imdb = TmdbQuery.imdbId(data.optJSONObject("external_ids")?.optString("imdb_id").orEmpty())
+            ?: if (!tv) TmdbQuery.imdbId(data.optString("imdb_id")) else null
+        return Response(Metadata(data.optString(nameField), data.optString(if (tv) "air_date" else dateField).take(4),
+            TmdbQuery.rating(data.optDouble("vote_average"), data.optInt("vote_count")),
+            data.optString("overview").take(2500), poster, imdb))
     }
 
     private fun json(path: String, key: String): JSONObject {

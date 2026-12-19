@@ -2,6 +2,7 @@
 Exercises the actual app and system folder picker using an original test clip.
 """
 from pathlib import Path
+import json
 import re
 import subprocess
 import sys
@@ -65,6 +66,34 @@ def shot(name):
     if not png.startswith(b"\x89PNG"):
         raise RuntimeError("Invalid screenshot")
     (OUT / f"{name}.png").write_bytes(png)
+
+
+def seed_ratings():
+    # Exercise real Android rendering with deterministic, explicitly fictional cached metadata.
+    # No API key, live requests, or production feature flags are needed.
+    adb("shell", "am", "force-stop", PACKAGE)
+    data = {
+        "v2:movie::coastal signal": ("Coastal Signal", 8.4, "tt98765431"),
+        "v2:movie::popcorn qa demo": ("Popcorn QA Demo", None, None),
+        "v2:tv::night shift:s1e2": ("The Night Watch", 7.6, "tt98765432"),
+    }
+    adb("shell", "run-as", PACKAGE, "mkdir", "-p", "cache/tmdb-catalog")
+    for identity, (title, rating, imdb_id) in data.items():
+        h = 0
+        for char in identity:
+            h = (h * 31 + ord(char)) & 0xffffffff
+        name = f"cache/tmdb-catalog/m-{h:x}.json"
+        item = dict(id=identity, at=int(time.time() * 1000), title=title, year="",
+                    rating=rating, hasPoster=False, imdbId=imdb_id,
+                    description="Synthetic metadata for Android QA only.")
+        subprocess.run(["adb", "shell", f"run-as {PACKAGE} sh -c 'cat > {name}'"],
+                       input=json.dumps(item).encode(), check=True, timeout=25)
+    prefs_path = "shared_prefs/popcorn.xml"
+    prefs = ET.fromstring(adb("shell", "run-as", PACKAGE, "cat", prefs_path))
+    ET.SubElement(prefs, "string", name="tmdb_key").text = "local-fixture-only"
+    subprocess.run(["adb", "shell", f"run-as {PACKAGE} sh -c 'cat > {prefs_path}'"],
+                   input=ET.tostring(prefs, encoding="utf-8", xml_declaration=True), check=True, timeout=25)
+    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
 
 
 try:
@@ -168,6 +197,19 @@ try:
     must("Home tab")
     must("Continue watching")
     shot("11-relaunch-reduced-motion")
+    seed_ratings()
+    click("Movies tab")
+    must("Coastal Signal, Movie, TMDB 8.4")
+    unrated = must("Popcorn QA Demo, Movie", prefix=True)
+    if "TMDB" in unrated.get("content-desc", ""):
+        raise RuntimeError("Unrated movie should not show a score")
+    shot("12-movie-rating-fixture")
+    click("TV Shows tab")
+    click("Night Shift S01E02, Episode, TMDB 7.6")
+    must("View on IMDb")
+    shot("13-episode-details-fixture")
+    click("Cancel")
+    shot("14-episode-rating-fixture")
     print("Verified startup, folder picker, dock-only navigation, card details, playback, resume, both themes, "
           "and navigation with animations disabled.")
 except Exception as exc:

@@ -20,4 +20,12 @@ class TmdbRefreshPolicyTest {
             TmdbRefreshPolicy.identity(false, TmdbQuery.Title("Dune", 1984)))
         assertNotEquals(TmdbRefreshPolicy.identity(false, title), TmdbRefreshPolicy.identity(true, title))
     }
+
+    @Test fun keepsEpisodeRatingsInSeparateCacheEntries() {
+        val title = TmdbQuery.Title("Night Shift", null)
+        val first = TmdbRefreshPolicy.identity(true, title, TmdbQuery.Episode(1, 1))
+        val second = TmdbRefreshPolicy.identity(true, title, TmdbQuery.Episode(1, 2))
+        assertNotEquals(first, second)
+        assertEquals("v2:tv::night shift:s1e2", second)
+    }
 }

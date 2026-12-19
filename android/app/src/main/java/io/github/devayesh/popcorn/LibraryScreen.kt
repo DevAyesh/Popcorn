@@ -2,6 +2,8 @@ package io.github.devayesh.popcorn
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
+import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.text.InputType
 import android.view.Gravity
@@ -12,6 +14,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Toast
 import android.text.TextUtils
 import androidx.core.view.ViewCompat
 import androidx.core.widget.doAfterTextChanged
@@ -255,19 +258,25 @@ internal class LibraryScreen(
         ui.artwork(film.title, sub, wide, loadPreview = { artwork.bind(it, film.uri) },
             loadPoster = { bindPoster(it, film) })
 
-    private fun bindPoster(image: ImageView, film: Film) {
+    private fun bindPoster(image: ImageView, film: Film) = bindMetadata(image, film) { data ->
+        data.poster?.let(::setImageBitmap)
+    }
+
+    private fun <V : View> bindMetadata(view: V, film: Film, apply: V.(TmdbClient.Metadata) -> Unit) {
         val key = savedKey() ?: return
-        val target = java.lang.ref.WeakReference(image)
-        image.post {
-            if (image.isAttachedToWindow && savedKey() == key) tmdb.find(film, key) { result ->
-                if (savedKey() == key) result.value?.poster?.let { target.get()?.setImageBitmap(it) }
+        val target = java.lang.ref.WeakReference(view)
+        view.post {
+            if (view.isAttachedToWindow && savedKey() == key) tmdb.find(film, key) { result ->
+                if (savedKey() == key) result.value?.let { data ->
+                    target.get()?.takeIf { it.isAttachedToWindow }?.let { apply(it, data) }
+                }
             }
         }
     }
 
     private fun tmdbSettings() = ui.panel().apply {
         addView(ui.label("TMDB", 23, heading = true))
-        addView(ui.label("Optional posters and details. With a saved key, Popcorn automatically sends titles and years as you browse. It never uploads videos.",
+        addView(ui.label("Optional artwork, ratings and details. With a saved key, Popcorn looks up titles, years and episode numbers as you browse. It never uploads videos.",
             14, colors.smoke), space())
         val state = ui.label(if (savedKey() != null) "A key is saved." else "No key is saved.", 14, colors.smoke)
         val input = EditText(context).apply {
@@ -368,9 +377,18 @@ internal class LibraryScreen(
                             }, LinearLayout.LayoutParams(-1, dp(220)))
                         }
                         details.addView(ui.label(listOfNotNull(data.title, data.year.takeIf(String::isNotEmpty),
-                            data.rating.takeIf { it > 0.0 }?.let { String.format(java.util.Locale.getDefault(), "★ %.1f", it) })
+                            data.rating?.let(TmdbQuery::scoreLabel))
                             .joinToString("  ·  "), 19, heading = true))
                         if (data.description.isNotBlank()) details.addView(ui.label(data.description, 15), space())
+                        data.imdbId?.let { id ->
+                            details.addView(ui.button("View on IMDb") {
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.imdb.com/title/$id/")))
+                                } catch (_: ActivityNotFoundException) {
+                                    Toast.makeText(context, "No browser is available.", Toast.LENGTH_SHORT).show()
+                                }
+                            }, space())
+                        }
                         details.addView(ui.label("Metadata provided by TMDB", 13, colors.smoke), space())
                     }
                 }
@@ -385,7 +403,12 @@ internal class LibraryScreen(
         val type = subtitle(film)
         isFocusable = true
         isClickable = true
-        contentDescription = listOfNotNull(film.title, type, resume?.let { "Resume at $it" }).joinToString(", ")
+        val cardLabel = listOfNotNull(film.title, type, resume?.let { "Resume at $it" }).joinToString(", ")
+        contentDescription = cardLabel
+        val rating = ui.label("", 11, colors.kernel, heading = true).apply {
+            visibility = View.GONE
+            maxLines = 1
+        }
         background = ui.glass(18, dense = true)
         clipToOutline = true
         foreground = ui.ripple(18)
@@ -404,6 +427,7 @@ internal class LibraryScreen(
                     ellipsize = TextUtils.TruncateAt.END
                     minLines = if (wide) 1 else 2
                 })
+                addView(rating)
                 addView(ui.label(resume?.let { "Resume at $it" } ?: "Details", 12, colors.smoke).apply {
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
@@ -412,6 +436,14 @@ internal class LibraryScreen(
             addView(ui.icon(R.drawable.card_chevron, colors.smoke),
                 LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(4) })
         })
+        bindMetadata(this, film) { metadata ->
+            metadata.rating?.let { score ->
+                val label = TmdbQuery.scoreLabel(score)
+                rating.text = label
+                rating.visibility = View.VISIBLE
+                contentDescription = "$cardLabel, $label"
+            }
+        }
         setOnClickListener { details(film) }
     }
 

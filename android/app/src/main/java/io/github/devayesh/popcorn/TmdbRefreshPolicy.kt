@@ -8,6 +8,9 @@ internal object TmdbRefreshPolicy {
 
     fun fresh(fetchedAt: Long, now: Long) = (now - fetchedAt) in 0 until FRESH_MS
 
-    fun identity(isTv: Boolean, title: TmdbQuery.Title) =
-        "${if (isTv) "tv" else "movie"}:${title.year ?: ""}:${TmdbQuery.normalize(title.text)}"
+    fun identity(isTv: Boolean, title: TmdbQuery.Title, episode: TmdbQuery.Episode? = null): String {
+        val kind = if (isTv) "tv" else "movie"
+        val episodeKey = episode?.let { ":s${it.season}e${it.number}" }.orEmpty()
+        return "v2:$kind:${title.year ?: ""}:${TmdbQuery.normalize(title.text)}$episodeKey"
+    }
 }

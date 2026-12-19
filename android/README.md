@@ -63,8 +63,10 @@ disabled. Never share the key in a screenshot or commit.
 
 With a saved key, Popcorn automatically looks up visible library cards and
 the selected video in **Details**. It sends the cleaned title and optional
-release year to TMDB over HTTPS. Unique exact matches provide poster, rating
-and description. Cached results stay available offline until Android clears
+release year to TMDB over HTTPS. Unique exact matches provide artwork, a labeled TMDB rating, and a description.
+Episodes use their own season and episode number (not the parent series rating).
+Titles without votes show no rating. When TMDB supplies a valid IMDb ID,
+Details links to that movie or episode on IMDb; these are not IMDb scores. Cached results stay available offline until Android clears
 the cache; old matches are refreshed as you browse. No video files are
 uploaded, and local playback still works if TMDB is unavailable. Remove the
 key in Settings to stop automatic lookups.

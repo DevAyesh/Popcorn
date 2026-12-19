@@ -9,9 +9,7 @@ internal object LibraryRules {
         mime?.startsWith("video/") == true ||
             name.substringAfterLast('.', "").lowercase(Locale.ROOT) in extensions
 
-    private val episodePattern = Regex("""(?i)(?:^|[. _-])(?:s\d{1,2}e\d{1,3}|\d{1,2}x\d{1,3})(?=$|[. _-])""")
-
-    fun isEpisode(name: String) = episodePattern.containsMatchIn(name.substringBeforeLast('.', name))
+    fun isEpisode(name: String): Boolean = TmdbQuery.episodeOf(name) != null
 
     fun title(name: String): String {
         val stem = name.substringBeforeLast('.', name)

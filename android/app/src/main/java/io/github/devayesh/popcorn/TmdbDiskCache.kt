@@ -19,8 +19,8 @@ internal class TmdbDiskCache(private val directory: File) {
         val poster = if (data.optBoolean("hasPoster")) BitmapFactory.decodeFile(
             File(directory, prefix(id) + ".jpg").path
         ) else null
-        Entry(TmdbClient.Metadata(data.getString("title"), data.getString("year"), data.getDouble("rating"),
-            data.getString("description"), poster), data.getLong("at"))
+        Entry(TmdbClient.Metadata(data.getString("title"), data.getString("year"), data.optDouble("rating").takeIf { it in 0.0..10.0 },
+            data.getString("description"), poster, TmdbQuery.imdbId(data.optString("imdbId"))), data.getLong("at"))
     }.getOrNull()
 
     fun write(id: String, item: TmdbClient.Metadata, now: Long) {
@@ -36,6 +36,7 @@ internal class TmdbDiskCache(private val directory: File) {
             if (!hasImage) poster.delete()
             old.writeText(JSONObject().put("id", id).put("at", now).put("title", item.title)
                 .put("year", item.year).put("rating", item.rating).put("description", item.description)
+                .put("imdbId", item.imdbId)
                 .put("hasPoster", hasImage).toString())
             val extra = directory.listFiles().orEmpty().filter { it.extension == "json" }
                 .sortedByDescending(File::lastModified).drop(TmdbRefreshPolicy.MAX_DISK_ENTRIES)

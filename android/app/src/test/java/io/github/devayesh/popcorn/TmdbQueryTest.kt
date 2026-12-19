@@ -20,4 +20,19 @@ class TmdbQueryTest {
             TmdbQuery.title("Great.Show.S01E02.1080p.mkv", true))
         assertEquals(TmdbQuery.Title("1917", null), TmdbQuery.title("1917.mkv", false))
     }
+
+    @Test fun recognizesEpisodeNumbersAndRejectsUnrelatedTokens() {
+        assertEquals(TmdbQuery.Episode(1, 2), TmdbQuery.episodeOf("Night.Shift.S01E02.mkv"))
+        assertEquals(TmdbQuery.Episode(2, 105), TmdbQuery.episodeOf("Night Shift - 2x105.mp4"))
+        assertNull(TmdbQuery.episodeOf("Night Shift 1080p.mp4"))
+    }
+
+    @Test fun rejectsUnvotedScoresAndUnsafeExternalIds() {
+        assertEquals(8.4, TmdbQuery.rating(8.4, 21)!!, 0.0)
+        assertNull(TmdbQuery.rating(0.0, 0))
+        assertNull(TmdbQuery.rating(Double.NaN, 21))
+        assertNull(TmdbQuery.rating(11.1, 21))
+        assertEquals("tt1234567", TmdbQuery.imdbId("tt1234567"))
+        assertNull(TmdbQuery.imdbId("tt1234567/redirect"))
+    }
 }
