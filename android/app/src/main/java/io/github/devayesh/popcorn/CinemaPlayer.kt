@@ -91,6 +91,11 @@ internal class CinemaPlayer(
     private val playPause = icon(R.drawable.cinema_player_play, "Play", primary = true) {
         player?.let { media ->
             when {
+                media.playerError != null && media.isCommandAvailable(Player.COMMAND_PREPARE) -> {
+                    error.visibility = View.GONE
+                    media.prepare()
+                    media.play()
+                }
                 media.playWhenReady && media.playbackState != Player.STATE_ENDED -> media.pause()
                 else -> {
                     if (media.playbackState == Player.STATE_ENDED) media.seekToDefaultPosition()
@@ -134,6 +139,7 @@ internal class CinemaPlayer(
         override fun onPlayerError(failure: PlaybackException) {
             error.text = "This video could not be played. Check the format or folder access, or try another file."
             error.visibility = View.VISIBLE
+            sync(player)
             setControls(true)
         }
     }
@@ -310,12 +316,23 @@ internal class CinemaPlayer(
     }
 
     private fun sync(media: Player?) {
-        val pause = media?.playWhenReady == true && media.playbackState != Player.STATE_ENDED
-        playPause.contentDescription = if (pause) "Pause" else "Play"
-        playPause.setImageResource(if (pause) R.drawable.cinema_player_pause else R.drawable.cinema_player_play)
-        playPause.isEnabled = media?.isCommandAvailable(Player.COMMAND_PLAY_PAUSE) == true
-        backTen.isEnabled = media?.isCommandAvailable(Player.COMMAND_SEEK_BACK) == true
-        forwardTen.isEnabled = media?.isCommandAvailable(Player.COMMAND_SEEK_FORWARD) == true
+        val failed = media?.playerError != null
+        val pause = !failed && media?.playWhenReady == true && media.playbackState != Player.STATE_ENDED
+        playPause.contentDescription = when {
+            failed -> "Retry playback"
+            pause -> "Pause"
+            else -> "Play"
+        }
+        playPause.setImageResource(when {
+            failed -> R.drawable.cinema_refresh
+            pause -> R.drawable.cinema_player_pause
+            else -> R.drawable.cinema_player_play
+        })
+        playPause.isEnabled = media?.isCommandAvailable(if (failed) Player.COMMAND_PREPARE else Player.COMMAND_PLAY_PAUSE) == true
+        backTen.isEnabled = !failed && media?.isCommandAvailable(Player.COMMAND_SEEK_BACK) == true
+        forwardTen.isEnabled = !failed && media?.isCommandAvailable(Player.COMMAND_SEEK_FORWARD) == true
+        backTen.alpha = if (backTen.isEnabled) 1f else .45f
+        forwardTen.alpha = if (forwardTen.isEnabled) 1f else .45f
         mute.isEnabled = media?.isCommandAvailable(Player.COMMAND_SET_VOLUME) == true
         val muted = media?.volume == 0f
         mute.contentDescription = if (muted) "Unmute audio" else "Mute audio"

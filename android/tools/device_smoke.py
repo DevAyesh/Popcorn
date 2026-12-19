@@ -580,6 +580,7 @@ def verify_play_pause(advance_min=1):
 
 
 def player_pass():
+    recording = record_start("cinematic-playback", 70)
     click("Movies tab")
     click("Popcorn QA Demo, Movie", "Popcorn QA Demo", prefix=True)
     click("Resume", "Play")
@@ -620,6 +621,7 @@ def player_pass():
     shot("after-13-continue-watching")
     if not any(resume_values(prefs()).values()):
         raise RuntimeError("No playback resume preference was saved")
+    record_end(recording)
     record_result("validated", "Offline Media3 clock advance/freeze, slider + seek accuracy, audio/subtitles/speed, fullscreen, background and resume")
 
 
@@ -700,6 +702,14 @@ def display_pass():
         shell("wm", "density", str(density))
         shell("settings", "put", "system", "font_scale", font)
         shell("settings", "put", "system", "user_rotation", str(rotation))
+        shell("wm", "user-rotation", "lock", str(rotation))
+        # Rotation can lag behind the size/density/font transaction on loaded runners.
+        deadline = time.monotonic() + 14
+        while time.monotonic() < deadline:
+            width, height = dimensions()
+            if (width > height) == (rotation == 1):
+                break
+            time.sleep(.6)
         # Do not clear state: this is a real configuration change on the same app instance.
         time.sleep(0.8)
         must("Movies tab")
@@ -712,6 +722,7 @@ def display_pass():
         shot(f"after-layout-{label}")
         record_result("validated", "Layout " + label,
                       f"Actual emulator screenshot {w}x{h}px, density override {density}, font_scale {font}")
+    shell("wm", "user-rotation", "lock", "0")
     shell("settings", "put", "system", "user_rotation", "0")
     shell("settings", "put", "system", "font_scale", "1.0")
     shell("wm", "size", "reset")
@@ -730,6 +741,7 @@ def recovery_pass():
     click("Broken Format, Movie", "Broken Format", prefix=True)
     click("Play")
     must("This video could not be played.", prefix=True)
+    must("Retry playback")
     shot("after-19-playback-error")
     play_control("Back to library")
     record_result("validated", "Unsupported local video surfaced a recoverable playback error")
@@ -747,7 +759,7 @@ def clean_install_empty():
 
 def best_effort_reset():
     commands = [
-        ("wm", "size", "reset"), ("wm", "density", "reset"),
+        ("wm", "size", "reset"), ("wm", "density", "reset"), ("wm", "user-rotation", "free"),
         ("settings", "put", "system", "user_rotation", "0"),
         ("settings", "put", "system", "accelerometer_rotation", "0"),
         ("settings", "put", "system", "font_scale", "1.0"),

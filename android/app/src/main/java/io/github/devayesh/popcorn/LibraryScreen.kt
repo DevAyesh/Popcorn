@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -134,6 +135,8 @@ internal class LibraryScreen(
         val state by model.ui.collectAsStateWithLifecycle()
         val configuration = LocalConfiguration.current
         val useRail = configuration.screenWidthDp >= 640
+        // At large text sizes, grow the bar instead of shrinking or truncating destination labels.
+        val twoRows = configuration.screenWidthDp < 375 && LocalDensity.current.fontScale >= 1.7f
         val home = rememberLazyListState()
         val movies = rememberLazyGridState()
         val shows = rememberLazyGridState()
@@ -200,9 +203,13 @@ internal class LibraryScreen(
                         }
                         if (!useRail && !state.search) {
                             HorizontalDivider(color = colors.outlineVariant)
-                            Row(Modifier.fillMaxWidth().background(colors.surface).selectableGroup()) {
-                                LibraryPage.entries.forEach { tab ->
-                                    Destination(tab, state.page == tab, Modifier.weight(1f)) { onDestination(tab) }
+                            Column(Modifier.fillMaxWidth().background(colors.surface).selectableGroup()) {
+                                LibraryPage.entries.chunked(if (twoRows) 2 else 4).forEach { row ->
+                                    Row(Modifier.fillMaxWidth()) {
+                                        row.forEach { tab ->
+                                            Destination(tab, state.page == tab, Modifier.weight(1f)) { onDestination(tab) }
+                                        }
+                                    }
                                 }
                             }
                         }
