@@ -124,13 +124,19 @@ try:
     adb("shell", "ls", "-la", "/sdcard/Download/PopcornQA")
     adb("install", "-r", "app/build/outputs/apk/debug/app-debug.apk")
     # Slow only the evidence capture so ADB can catch intermediate letters.
-    adb("shell", "settings", "put", "global", "animator_duration_scale", "6")
-    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
-    for index in range(1, 7):
-        shot(f"00-typewriter-{index}")
-        time.sleep(0.26)
+    adb("shell", "settings", "put", "global", "animator_duration_scale", "10")
+    adb("shell", "wm", "size", "540x1200")
+    adb("shell", "wm", "density", "220")
+    try:
+        time.sleep(0.5)
+        adb("shell", "am", "start", "-n", PACKAGE + "/.MainActivity")
+        for index in range(1, 25):
+            shot(f"00-typewriter-{index:02d}")
+    finally:
+        adb("shell", "wm", "size", "reset")
+        adb("shell", "wm", "density", "reset")
+        adb("shell", "settings", "put", "global", "animator_duration_scale", "1")
     click("Choose folder")
-    adb("shell", "settings", "put", "global", "animator_duration_scale", "1")
     folder = find(("PopcornQA",), seconds=5)
     if folder is None:
         roots = find(("Show roots", "Open navigation drawer"), seconds=6)
