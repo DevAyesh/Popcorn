@@ -1,70 +1,67 @@
 package io.github.devayesh.popcorn
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
-import android.graphics.Typeface
-import android.text.Spannable
-import android.text.SpannableString
-import android.text.style.ForegroundColorSpan
-import android.view.Gravity
+import android.app.Activity
+import android.content.res.Resources
+import android.os.Build
 import android.view.View
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.LinearInterpolator
-import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.LinearLayout
-import androidx.core.animation.doOnEnd
-import androidx.core.view.doOnPreDraw
-import kotlin.math.ceil
+import androidx.annotation.RequiresApi
+import androidx.core.splashscreen.SplashScreen
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 
-/** Brief first-frame brand treatment. Scanning and rendering continue behind it. */
-internal fun addLaunchReveal(host: FrameLayout, ui: PopcornUi) {
-    val context = host.context
-    val name = context.getString(R.string.app_name)
-    val type = ui.label("", 28, PopcornTokens.dark.kernel).apply {
-        typeface = Typeface.MONOSPACE
-        gravity = Gravity.START or Gravity.CENTER_VERTICAL
-        layoutDirection = View.LAYOUT_DIRECTION_LTR
-        letterSpacing = .015f
-    }
-    val caret = "▏"
-    val titleWidth = ceil(type.paint.measureText(name + caret)).toInt() + ui.dp(8)
-    fun typeTo(count: Int) {
-        val fragment = name.take(count)
-        type.text = if (count == name.length) fragment else SpannableString(fragment + caret).apply {
-            setSpan(ForegroundColorSpan(PopcornTokens.dark.marquee), fragment.length, length,
-                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-    }
-    typeTo(0)
+/**
+ * Install the existing native starting window before Activity.onCreate. On Android 12+ the
+ * platform starts the short vector motion when it can; earlier releases use the same static
+ * logo via AndroidX. No overlay, hold condition, I/O, or delayed content draw is added.
+ */
+internal fun configureCinemaLaunch(
+    activity: Activity,
+    light: Boolean,
+    preference: String,
+    fresh: Boolean,
+    motionAllowed: Boolean = true,
+) {
+    val splash = activity.installSplashScreen()
+    // installSplashScreen applies the system-selected post theme before our persisted preference.
+    activity.setTheme(if (light) R.style.PopcornLightTheme else R.style.PopcornDarkTheme)
 
-    val backdrop = FrameLayout(context).apply {
-        setBackgroundColor(PopcornTokens.dark.velvet)
-        isClickable = true
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        val lockup = ui.column().apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(ImageView(context).apply { setImageResource(R.drawable.popcorn_logo) },
-                LinearLayout.LayoutParams(ui.dp(140), ui.dp(140)))
-            addView(type, LinearLayout.LayoutParams(titleWidth, -2).apply { topMargin = ui.dp(8) })
+    if (Build.VERSION.SDK_INT >= 31) {
+        if (fresh && motionAllowed && ValueAnimator.areAnimatorsEnabled()) {
+            addNativeExit(activity, splash)
         }
-        addView(lockup, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        updateNativeStartingTheme(activity, light, preference)
     }
-    host.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
-    backdrop.doOnPreDraw {
-        if (!ui.motionEnabled()) {
-            host.removeView(backdrop)
-        } else {
-            ValueAnimator.ofInt(0, name.length).apply {
-                duration = 380
-                interpolator = LinearInterpolator()
-                addUpdateListener { typeTo(it.animatedValue as Int) }
-                doOnEnd {
-                    backdrop.animate().alpha(0f).setStartDelay(85).setDuration(160)
-                        .setInterpolator(DecelerateInterpolator())
-                        .withEndAction { host.removeView(backdrop) }.start()
-                }
-                start()
-            }
+}
+
+@RequiresApi(31)
+private fun updateNativeStartingTheme(activity: Activity, light: Boolean, preference: String) {
+    // Persist the override for future system starting windows. On the first upgrade from a
+    // version without this override, its window may already be showing before we read prefs.
+    activity.splashScreen.setSplashScreenTheme(when (preference) {
+        "light", "dark" -> if (light) R.style.CinemaLightSplash else R.style.CinemaDarkSplash
+        else -> Resources.ID_NULL
+    })
+}
+
+@RequiresApi(31)
+private fun addNativeExit(activity: Activity, splash: SplashScreen) {
+    splash.setOnExitAnimationListener { provider ->
+        if (!ValueAnimator.areAnimatorsEnabled() || activity.isFinishing || activity.isDestroyed) {
+            provider.remove()
+            return@setOnExitAnimationListener
+        }
+        // Some platform launches use a solid starting surface with no icon view.
+        ObjectAnimator.ofFloat(provider.view, View.ALPHA, 1f, 0f).apply {
+            duration = 235
+            interpolator = DecelerateInterpolator()
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) = provider.remove()
+            })
+            start()
         }
     }
 }

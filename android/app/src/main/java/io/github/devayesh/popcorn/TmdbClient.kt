@@ -6,6 +6,7 @@ import android.os.Handler
 import android.util.LruCache
 import java.io.File
 import android.os.Looper
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -17,20 +18,28 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
 internal class TmdbClient(cacheDirectory: File) {
+    data class CastCredit(val name: String, val character: String?)
     data class Metadata(
         val title: String, val year: String, val rating: Double?, val description: String,
-        val poster: Bitmap?, val imdbId: String?
+        val poster: Bitmap?, val imdbId: String?,
+        val backdrop: Bitmap? = null,
+        val genres: List<String> = emptyList(),
+        val runtimeMinutes: Int? = null,
+        val cast: List<CastCredit> = emptyList()
     )
     data class Response<T>(val value: T? = null, val note: String? = null)
 
     private val main = Handler(Looper.getMainLooper())
     private val work = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(12))
-    private val validPoster = Regex("/[a-zA-Z0-9_-]{1,160}\\.(?:jpg|jpeg|png)")
+    private val validImagePath = Regex("/[a-zA-Z0-9_-]{1,160}\\.(?:jpg|jpeg|png)")
     private class HttpFailure(val status: Int) : IOException()
     private val disk = TmdbDiskCache(cacheDirectory)
+    private val tvGenreNames = LruCache<Int, List<String>>(40)
     private data class Memory(val response: Response<Metadata>, val retryAt: Long)
     private val memory = object : LruCache<String, Memory>(12 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Memory) = (value.response.value?.poster?.byteCount ?: 0) + 6000
+        override fun sizeOf(key: String, value: Memory): Int = with(value.response.value) {
+            (this?.poster?.byteCount ?: 0) + (this?.backdrop?.byteCount ?: 0) + 12_000
+        }
     }
     private val pending = mutableMapOf<String, MutableList<(Response<Metadata>) -> Unit>>()
     @Volatile private var generation = 0
@@ -41,6 +50,7 @@ internal class TmdbClient(cacheDirectory: File) {
         blockedUntil = 0L
         pending.clear()
         memory.evictAll()
+        tvGenreNames.evictAll()
     }
 
     fun test(key: String, done: (Response<Boolean>) -> Unit) = submit(done) {
@@ -113,7 +123,7 @@ internal class TmdbClient(cacheDirectory: File) {
     private fun lookup(query: TmdbQuery.Title, episode: TmdbQuery.Episode?, key: String): Response<Metadata> {
         val tv = episode != null
         val endpoint = if (tv) "search/tv" else "search/movie"
-        val year = query.year?.let { "&year=$it" }.orEmpty()
+        val year = query.year?.let { if (tv) "&first_air_date_year=$it" else "&year=$it" }.orEmpty()
         val results = json("$endpoint?query=${encode(query.text)}&include_adult=false$year", key).optJSONArray("results")
         val nameField = if (tv) "name" else "title"
         val original = if (tv) "original_name" else "original_title"
@@ -129,24 +139,69 @@ internal class TmdbClient(cacheDirectory: File) {
                 else "Multiple TMDB matches. No title was selected automatically.")
         val id = match.optInt("id").takeIf { it > 0 } ?: return Response(note = "Missing TMDB title ID.")
         val path = if (episode == null) "movie/$id" else "tv/$id/season/${episode.season}/episode/${episode.number}"
-        val data = json("$path?append_to_response=external_ids", key)
+        val data = json("$path?append_to_response=external_ids,credits", key)
         if (episode != null && (data.optInt("season_number", -1) != episode.season ||
                 data.optInt("episode_number", -1) != episode.number)) {
             return Response(note = "No exact TMDB episode match.")
         }
-        val imagePath = data.optString(if (tv) "still_path" else "poster_path").takeIf(validPoster::matches)
-            ?: match.optString("poster_path").takeIf(validPoster::matches)
-        val poster = imagePath?.let {
-            runCatching {
-                val bytes = bytes("https://image.tmdb.org/t/p/w342$it", null, 2_000_000)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            }.getOrNull()
-        }
-        val imdb = TmdbQuery.imdbId(data.optJSONObject("external_ids")?.optString("imdb_id").orEmpty())
-            ?: if (!tv) TmdbQuery.imdbId(data.optString("imdb_id")) else null
-        return Response(Metadata(data.optString(nameField), data.optString(if (tv) "air_date" else dateField).take(4),
+        val posterPath = (if (tv) "" else data.string("poster_path")).ifBlank { match.string("poster_path") }
+        val still = data.string("still_path").takeIf(validImagePath::matches)
+        val landscape = data.string("backdrop_path").ifBlank { match.string("backdrop_path") }
+        val poster = image(posterPath, "w342")
+        val backdrop = (if (tv && still != null) image(still, "w300") else null) ?: image(landscape, "w780")
+        val imdb = TmdbQuery.imdbId(data.optJSONObject("external_ids")?.string("imdb_id").orEmpty())
+            ?: if (!tv) TmdbQuery.imdbId(data.string("imdb_id")) else null
+        val genres = genres(data).ifEmpty { if (tv) tvGenres(id, key) else emptyList() }
+        val credits = data.optJSONObject("credits")
+        val cast = (credits?.optJSONArray("cast").objects() +
+            credits?.optJSONArray("guest_stars").objects() + data.optJSONArray("guest_stars").objects())
+            .mapNotNull { person ->
+                person.string("name").take(100).takeIf(String::isNotEmpty)?.let { name ->
+                    CastCredit(name, person.string("character").take(120).takeIf(String::isNotEmpty))
+                }
+            }.distinctBy(CastCredit::name).take(8).toList()
+        return Response(Metadata(
+            data.string(nameField).ifBlank { match.string(nameField) },
+            data.string(if (tv) "air_date" else dateField).take(4),
             TmdbQuery.rating(data.optDouble("vote_average"), data.optInt("vote_count")),
-            data.optString("overview").take(2500), poster, imdb))
+            data.string("overview").take(2500), poster, imdb, backdrop, genres,
+            data.optInt("runtime").takeIf { it in 1..1440 }, cast
+        ))
+    }
+
+    private fun JSONObject.string(field: String): String =
+        if (isNull(field)) "" else optString(field).trim()
+
+    private fun JSONArray?.objects(): Sequence<JSONObject> =
+        if (this == null) emptySequence() else (0 until minOf(length(), 60)).asSequence().mapNotNull { optJSONObject(it) }
+
+    private fun genres(data: JSONObject): List<String> = data.optJSONArray("genres").objects()
+        .map { it.string("name").take(60) }.filter(String::isNotEmpty).distinct().take(5).toList()
+
+    // Episode details do not normally contain genres. Read the exact matched series
+    // only when needed; there is no fallback from series rating to episode rating.
+    private fun tvGenres(id: Int, key: String): List<String> {
+        tvGenreNames.get(id)?.let { return it }
+        val settingsGeneration = generation
+        return runCatching {
+            val names = genres(json("tv/$id", key))
+            if (settingsGeneration == generation) tvGenreNames.put(id, names)
+            names
+        }.getOrDefault(emptyList())
+    }
+
+    private fun image(path: String, size: String): Bitmap? {
+        if (!validImagePath.matches(path)) return null
+        return runCatching {
+            val payload = bytes("https://image.tmdb.org/t/p/$size$path", null, 2_000_000, 3_500)
+            val dimensions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(payload, 0, payload.size, dimensions)
+            if (dimensions.outWidth <= 0 || dimensions.outHeight <= 0 ||
+                dimensions.outWidth > 8_192 || dimensions.outHeight > 8_192) return null
+            var sample = 1
+            while ((dimensions.outWidth / sample).toLong() * (dimensions.outHeight / sample) > 786_432L) sample *= 2
+            BitmapFactory.decodeByteArray(payload, 0, payload.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        }.getOrNull()
     }
 
     private fun json(path: String, key: String): JSONObject {
@@ -158,12 +213,12 @@ internal class TmdbClient(cacheDirectory: File) {
 
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8")
 
-    private fun bytes(url: String, bearer: String?, max: Int): ByteArray {
+    private fun bytes(url: String, bearer: String?, max: Int, timeoutMs: Int = 7_000): ByteArray {
         val connection = URL(url).openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = 6_000
-            connection.readTimeout = 7_000
+            connection.connectTimeout = minOf(6_000, timeoutMs)
+            connection.readTimeout = timeoutMs
             bearer?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
             val status = connection.responseCode
             if (status !in 200..299) throw HttpFailure(status)
