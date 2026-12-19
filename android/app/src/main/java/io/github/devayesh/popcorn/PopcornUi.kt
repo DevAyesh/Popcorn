@@ -150,6 +150,35 @@ internal class PopcornUi(private val context: Context, val palette: Palette) {
         addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
     }
 
+    fun cardArtwork(
+        title: String, type: String, wide: Boolean,
+        loadPreview: (ImageView) -> Unit, loadPoster: (ImageView) -> Unit
+    ) = object : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = View.MeasureSpec.getSize(widthMeasureSpec)
+            val ratio = if (wide) 9f / 16f else 1.32f
+            super.onMeasure(widthMeasureSpec,
+                View.MeasureSpec.makeMeasureSpec((width * ratio).toInt(), View.MeasureSpec.EXACTLY))
+        }
+    }.apply {
+        background = surface(PopcornTokens.dark.velvet, 14)
+        clipToOutline = true
+        addView(ArtworkView(context, title), FrameLayout.LayoutParams(-1, -1))
+        for (loader in listOf(loadPreview, loadPoster)) {
+            addView(ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                loader(this)
+            }, FrameLayout.LayoutParams(-1, -1))
+        }
+        addView(label(type, 11, Color.WHITE, heading = true).apply {
+            background = surface(0xED151419.toInt(), 12)
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            marginStart = dp(8)
+            topMargin = dp(8)
+        })
+    }
+
     private class ArtworkView(context: Context, title: String) : View(context) {
         private val index = (title.lowercase(java.util.Locale.ROOT).hashCode() and Int.MAX_VALUE) % PopcornTokens.art.size
         private val colors = PopcornTokens.art[index]

@@ -12,11 +12,9 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
+import android.text.TextUtils
 import androidx.core.view.ViewCompat
 import androidx.core.widget.doAfterTextChanged
-import androidx.drawerlayout.widget.DrawerLayout
-import androidx.core.view.GravityCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
@@ -55,10 +53,7 @@ internal class LibraryScreen(
         setPadding(dp(6), dp(4), dp(6), dp(4))
         elevation = dp(8).toFloat()
     }
-    val view = DrawerLayout(context)
-    private val sections = ui.column().apply {
-        setPadding(dp(14), dp(14), dp(14), dp(14))
-    }
+    val view = FrameLayout(context).apply { background = ui.ambient() }
     var page = initialPage
         private set
     var query = startQuery
@@ -93,13 +88,6 @@ internal class LibraryScreen(
     init {
         content.isFocusableInTouchMode = true
         content.addView(ui.row().apply {
-            addView(FrameLayout(context).apply {
-                contentDescription = "Open menu"
-                background = ui.glass(24)
-                isFocusable = true
-                setOnClickListener { view.openDrawer(GravityCompat.START) }
-                addView(ui.icon(R.drawable.nav_menu), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
-            }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(4) })
             setPadding(dp(16), dp(6), dp(16), dp(6))
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.popcorn_logo)
@@ -128,30 +116,15 @@ internal class LibraryScreen(
         settings.clipToPadding = false
         settings.addView(settingsContent())
         content.addView(settings, LinearLayout.LayoutParams(-1, 0, 1f))
-        view.addView(FrameLayout(context).apply {
-            background = ui.ambient()
-            addView(content, FrameLayout.LayoutParams(-1, -1))
-            val dockWidth = dp((context.resources.configuration.screenWidthDp - 28).coerceIn(260, 520))
-            addView(dock, FrameLayout.LayoutParams(dockWidth, dp(60), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-                .apply { bottomMargin = dp(12) })
-        }, DrawerLayout.LayoutParams(-1, -1))
-        view.addView(ScrollView(context).apply {
-            background = ui.glass(0, dense = true)
-            isFillViewport = true
-            addView(sections)
-        },
-            DrawerLayout.LayoutParams(dp(minOf(300, (context.resources.configuration.screenWidthDp - 52).coerceAtLeast(200))),
-                -1, GravityCompat.START))
-        view.setDrawerTitle(GravityCompat.START, "Popcorn navigation")
+        view.addView(content, FrameLayout.LayoutParams(-1, -1))
+        val dockWidth = dp((context.resources.configuration.screenWidthDp - 28).coerceIn(260, 520))
+        view.addView(dock, FrameLayout.LayoutParams(dockWidth, dp(60), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            .apply { bottomMargin = dp(12) })
         content.requestFocus()
         renderPage()
     }
 
     fun back(): Boolean {
-        if (view.isDrawerVisible(GravityCompat.START)) {
-            view.closeDrawer(GravityCompat.START)
-            return true
-        }
         if (page != LibraryPage.HOME) {
             open(LibraryPage.HOME)
             return true
@@ -176,7 +149,6 @@ internal class LibraryScreen(
     }
 
     private fun open(next: LibraryPage) {
-        view.closeDrawer(GravityCompat.START)
         if (next == page) return
         page = next
         search.clearFocus()
@@ -186,23 +158,12 @@ internal class LibraryScreen(
 
     private fun renderPage() {
         dock.removeAllViews()
-        sections.removeAllViews()
-        sections.addView(ui.row().apply {
-            addView(ImageView(context).apply { setImageResource(R.drawable.popcorn_logo) },
-                LinearLayout.LayoutParams(dp(40), dp(40)))
-            addView(ui.label("Popcorn", 27, heading = true))
-        })
-        sections.addView(ui.label("YOUR LIBRARY", 12, colors.smoke, heading = true), space())
         for (tab in LibraryPage.entries) {
             dock.addView(ui.dockTab(tab.title, tab.dockTitle, tab.icon, tab == page) { open(tab) },
                 LinearLayout.LayoutParams(0, dp(50), if (tab == page) 1.65f else 1f).apply {
                     marginStart = dp(2)
                     marginEnd = dp(2)
                 })
-            sections.addView(ui.button(tab.title, active = tab == page) { open(tab) }.apply {
-                gravity = Gravity.CENTER_VERTICAL or Gravity.START
-                setPadding(dp(16), 0, dp(12), 0)
-            }, space())
         }
         val onSettings = page == LibraryPage.SETTINGS
         search.visibility = if (onSettings) View.GONE else View.VISIBLE
@@ -278,17 +239,17 @@ internal class LibraryScreen(
 
     private fun art(film: Film, sub: String, wide: Boolean) =
         ui.artwork(film.title, sub, wide, loadPreview = { artwork.bind(it, film.uri) },
-            loadPoster = { image ->
-                val key = savedKey()
-                if (key != null) {
-                    val target = java.lang.ref.WeakReference(image)
-                    image.post {
-                        if (image.isAttachedToWindow && savedKey() == key) tmdb.find(film, key) { result ->
-                            if (savedKey() == key) result.value?.poster?.let { target.get()?.setImageBitmap(it) }
-                        }
-                    }
-                }
-            })
+            loadPoster = { bindPoster(it, film) })
+
+    private fun bindPoster(image: ImageView, film: Film) {
+        val key = savedKey() ?: return
+        val target = java.lang.ref.WeakReference(image)
+        image.post {
+            if (image.isAttachedToWindow && savedKey() == key) tmdb.find(film, key) { result ->
+                if (savedKey() == key) result.value?.poster?.let { target.get()?.setImageBitmap(it) }
+            }
+        }
+    }
 
     private fun tmdbSettings() = ui.panel().apply {
         addView(ui.label("TMDB", 23, heading = true))
@@ -406,12 +367,36 @@ internal class LibraryScreen(
     }
 
     private fun poster(film: Film, wide: Boolean = false) = ui.column().apply {
+        val resume = progress(film)
+        val type = subtitle(film)
         isFocusable = true
         isClickable = true
-        foreground = ui.ripple(10)
-        addView(art(film, "", false), LinearLayout.LayoutParams(-1, dp(if (wide) 108 else 212)))
-        addView(ui.label(subtitle(film) + (progress(film)?.let { "  ·  Resume $it" } ?: ""), 13, colors.smoke).apply {
-            setPadding(dp(2), dp(4), dp(2), dp(4))
+        contentDescription = listOfNotNull(film.title, type, resume?.let { "Resume at $it" }).joinToString(", ")
+        background = ui.glass(18, dense = true)
+        clipToOutline = true
+        foreground = ui.ripple(18)
+        val media = ui.cardArtwork(film.title, type, wide,
+            loadPreview = { artwork.bind(it, film.uri) }, loadPoster = { bindPoster(it, film) })
+        media.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        addView(media, LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins(dp(5), dp(5), dp(5), 0)
+        })
+        addView(ui.row().apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            setPadding(dp(10), dp(7), dp(8), dp(9))
+            addView(ui.column().apply {
+                addView(ui.label(film.title, 16, heading = true).apply {
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    minLines = if (wide) 1 else 2
+                })
+                addView(ui.label(resume?.let { "Resume at $it" } ?: "Details", 12, colors.smoke).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ui.icon(R.drawable.card_chevron, colors.smoke),
+                LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(4) })
         })
         setOnClickListener { details(film) }
     }

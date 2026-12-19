@@ -37,8 +37,9 @@ unchanged. This project follows the repository's [GPL-3.0 license](../LICENSE).
 ## Desktop design on Android
 
 The Android layout ports the Popcorn brand and the desktop component patterns
-into native views: header, floating Home / Movies / TV Shows / Settings dock and a collapsible sidebar, featured title
-with Play and Details, Continue watching cards, poster grid, title search,
+into native views: header, floating Home / Movies / TV Shows / Settings dock (no sidebar), featured title
+with Play and Details, wide Continue Watching cards with resume times, a poster grid
+with type badges and a separate readable title area, title search,
 settings panels, and a dark player in either app theme. It uses the existing
 app icon. Thumbnails come from the selected local videos when supported;
 fallback artwork uses the desktop poster palettes.

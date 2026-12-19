@@ -68,21 +68,29 @@ def shot(name):
 
 
 try:
-    video = Path(__file__).parent / "fixtures" / "popcorn-qa.mp4"
-    adb("shell", "mkdir", "-p", "/sdcard/Download/PopcornQA")
-    # Write through the shell UID: Android's scoped storage can deny adbd's sync writer.
-    path = "/sdcard/Download/PopcornQA/Popcorn QA Demo.mp4"
-    try:
-        subprocess.run(["adb", "shell", f"cat > '{path}'"], input=video.read_bytes(), check=True, timeout=25)
-    except subprocess.CalledProcessError:
-        # The Google APIs test image supports root. Stage in the real media directory if needed.
-        adb("root")
-        adb("wait-for-device")
-        real_path = "/data/media/0/Download/PopcornQA/Popcorn QA Demo.mp4"
-        adb("shell", "mkdir", "-p", "/data/media/0/Download/PopcornQA")
-        adb("push", str(video), real_path)
-        adb("shell", "chown", "-R", "1023:1023", "/data/media/0/Download/PopcornQA")
-        adb("shell", "restorecon", "-R", "/data/media/0/Download/PopcornQA")
+    fixtures = Path(__file__).parent / "fixtures"
+    media = {
+        "popcorn-qa.mp4": "Popcorn QA Demo.mp4",
+        "coastal-signal.mp4": "Coastal Signal.mp4",
+        "night-shift.mp4": "Night Shift S01E02.mp4",
+    }
+    folder_path = "/sdcard/Download/PopcornQA"
+    adb("shell", "mkdir", "-p", folder_path)
+    for filename, display_name in media.items():
+        video = fixtures / filename
+        # Write through the shell UID: scoped storage can deny adbd's sync writer.
+        try:
+            subprocess.run(["adb", "shell", f"cat > '{folder_path}/{display_name}'"],
+                           input=video.read_bytes(), check=True, timeout=25)
+        except subprocess.CalledProcessError:
+            # The Google APIs test image supports root.
+            adb("root")
+            adb("wait-for-device")
+            real_dir = "/data/media/0/Download/PopcornQA"
+            adb("shell", "mkdir", "-p", real_dir)
+            adb("push", str(video), f"{real_dir}/{display_name}")
+            adb("shell", "chown", "-R", "1023:1023", real_dir)
+            adb("shell", "restorecon", "-R", real_dir)
     adb("shell", "ls", "-la", "/sdcard/Download/PopcornQA")
     adb("install", "-r", "app/build/outputs/apk/debug/app-debug.apk")
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
@@ -97,20 +105,25 @@ try:
     tap(folder)
     click("Use this folder")
     click("Allow")
-    must("Popcorn QA Demo")
-    time.sleep(2)
-    shot("01-library-dark")
-    click("Open menu")
-    must("TV Shows")
-    shot("02-sidebar")
-    adb("shell", "input", "keyevent", "4")
-    time.sleep(0.6)
+    def assert_no_sidebar():
+        labels = [value for node in state().iter("node") for value in label(node)]
+        if "Open menu" in labels or "Popcorn navigation" in labels:
+            raise RuntimeError("Legacy sidebar is still in the app's navigation")
+
+    def movies(screenshot):
+        click("Movies tab")
+        must("Coastal Signal, Movie", prefix=True)
+        must("Popcorn QA Demo, Movie", prefix=True)
+        assert_no_sidebar()
+        time.sleep(1)
+        shot(screenshot)
+
+    movies("01-movies-dark")
     click("TV Shows tab")
-    must("No episodes found")
+    must("Night Shift S01E02, Episode", prefix=True)
+    shot("02-episodes-dark")
     click("Movies tab")
-    must("Popcorn QA Demo")
-    click("Home tab")
-    click("Details")
+    tap(must("Popcorn QA Demo, Movie", prefix=True))
     must("Popcorn QA Demo.mp4")
     click("Play")
     must("Playback")
@@ -122,8 +135,10 @@ try:
     adb("shell", "input", "keyevent", "4")
     shot("04-player")
     click("‹  Library", "‹ Library")
+    click("Home tab")
     must("Continue watching")
-    shot("05-resume")
+    must("Popcorn QA Demo, Movie, Resume at", prefix=True)
+    shot("05-resume-dark")
     click("Settings tab")
     must("Switch to Light")
     shot("06-dark-settings")
@@ -132,12 +147,10 @@ try:
     shot("07-light-settings")
     click("Home tab")
     must("Continue watching")
-    time.sleep(1)
-    shot("08-library-light")
-    click("Open menu")
-    must("TV Shows")
-    shot("09-sidebar-light")
-    print("Installed and verified picker, sidebar, player options, saved resume, and light theme.")
+    must("Popcorn QA Demo, Movie, Resume at", prefix=True)
+    shot("08-resume-light")
+    movies("09-movies-light")
+    print("Verified folder picker, dock-only navigation, card details, playback, resume, and both themes.")
 except Exception as exc:
     print(exc, file=sys.stderr)
     shot("failure")
