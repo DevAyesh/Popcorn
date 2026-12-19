@@ -35,4 +35,11 @@ class TmdbQueryTest {
         assertEquals("tt1234567", TmdbQuery.imdbId("tt1234567"))
         assertNull(TmdbQuery.imdbId("tt1234567/redirect"))
     }
+
+    @Test fun preservesAnExplicitSeriesYearAndDoesNotGuessAmbiguousEpisodes() {
+        assertEquals(TmdbQuery.Title("Night Shift", 2023), TmdbQuery.title("Night.Shift.(2023).S01E02.1080p.mp4", true))
+        assertEquals(TmdbQuery.Title("Space 1999", null), TmdbQuery.title("Space.1999.S01E02.mp4", true))
+        assertEquals(TmdbQuery.Title("", null), TmdbQuery.title("S01E02.mp4", true))
+        assertNull(TmdbQuery.episodeOf("Night.Shift.S01E02-E03.1080p.mp4"))
+    }
 }
