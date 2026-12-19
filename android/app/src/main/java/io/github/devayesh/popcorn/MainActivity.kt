@@ -2,10 +2,10 @@ package io.github.devayesh.popcorn
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -72,7 +72,6 @@ class MainActivity : ComponentActivity() {
         val ui = PopcornUi(this, palette)
         val cinema = PopcornUi(this, PopcornTokens.dark)
         val animateLaunch = savedInstanceState == null && ui.motionEnabled()
-        if (animateLaunch && Build.VERSION.SDK_INT >= 31) installSplashExit(this)
         root = ui.column().apply { setBackgroundColor(palette.velvet) }
         setBars(playing = false)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
@@ -137,8 +136,12 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(library.view, LinearLayout.LayoutParams(-1, -1))
         root.addView(playback, LinearLayout.LayoutParams(-1, -1))
-        setContentView(root)
-        if (animateLaunch && Build.VERSION.SDK_INT < 31) library.revealBrand()
+        if (animateLaunch) {
+            val host = FrameLayout(this)
+            host.addView(root, FrameLayout.LayoutParams(-1, -1))
+            addLaunchReveal(host, cinema)
+            setContentView(host)
+        } else setContentView(root)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (expanded) fullscreen(false)

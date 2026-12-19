@@ -127,13 +127,6 @@ internal class LibraryScreen(
         renderPage()
     }
 
-    fun revealBrand() {
-        brand.alpha = .60f
-        brand.translationY = -dp(8).toFloat()
-        brand.animate().alpha(1f).translationY(0f).setDuration(280)
-            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-    }
-
     fun back(): Boolean {
         if (page != LibraryPage.HOME) {
             open(LibraryPage.HOME)

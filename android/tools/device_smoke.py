@@ -123,12 +123,12 @@ try:
             adb("shell", "restorecon", "-R", real_dir)
     adb("shell", "ls", "-la", "/sdcard/Download/PopcornQA")
     adb("install", "-r", "app/build/outputs/apk/debug/app-debug.apk")
-    # Slow only the evidence capture so ADB can catch the brief exit.
-    adb("shell", "settings", "put", "global", "animator_duration_scale", "8")
+    # Slow only the evidence capture so ADB can catch intermediate letters.
+    adb("shell", "settings", "put", "global", "animator_duration_scale", "6")
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
-    shot("00-launch-early")
-    time.sleep(0.28)
-    shot("00-launch-reveal")
+    for index in range(1, 7):
+        shot(f"00-typewriter-{index}")
+        time.sleep(0.26)
     click("Choose folder")
     adb("shell", "settings", "put", "global", "animator_duration_scale", "1")
     folder = find(("PopcornQA",), seconds=5)
