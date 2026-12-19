@@ -1,6 +1,6 @@
 """Functional and visual QA on a disposable Android emulator.
 
-Run from android/: python3 tools/device_smoke.py [--baseline-apk path]
+Run from android/: python3 tools/device_smoke.py [--baseline-apk path] [--signature-motion]
 The baseline APK is optional locally; CI uses a pinned, same-signature build.
 All movies, metadata and playback preferences in this script are test fixtures.
 """
@@ -16,7 +16,7 @@ from xml.etree import ElementTree as ET
 
 PACKAGE = "io.github.devayesh.popcorn"
 ACTIVITY = PACKAGE + "/.MainActivity"
-BASELINE_SHA = "a83314eda1bb7a282daba1bab53e3e50255b7c93"
+BASELINE_SHA = "5ac378fafb17b0c4e8bcbd8a3faf264a7e431e50"
 VIDEO_SURFACE = "Video. Show or hide playback controls"
 OUT = Path("device-evidence")
 OUT.mkdir(exist_ok=True)
@@ -201,7 +201,7 @@ def resume_values(root):
 
 
 def baseline_pass(path):
-    # Exercise the latest cinematic UI, not the old 0.8 dock/dialog selectors.
+    # Exercise the last QA-verified Popcorn 3 Compose build in place.
     adb("install", "-r", str(path))
     start_app()
     must("Your library is empty", "Choose folder")
@@ -209,7 +209,7 @@ def baseline_pass(path):
     choose_media_folder()
     settings_mode("Dark")
     click("Home tab")
-    must("Details")
+    must("Continue watching", "Details", "Browse")
     time.sleep(0.6)
     shot("before-06-home-dark")
     click("Movies tab")
@@ -231,7 +231,7 @@ def baseline_pass(path):
     play_control("Forward 10 seconds")
     resumed = elapsed_time()
     if not 9 <= resumed - staged <= 11:
-        raise RuntimeError(f"Cinematic baseline seek moved {resumed - staged}s instead of 10s")
+        raise RuntimeError(f"Popcorn 3 baseline seek moved {resumed - staged}s instead of 10s")
     shot("before-05-player")
     play_control("Back to library")
     details_back()
@@ -239,9 +239,9 @@ def baseline_pass(path):
     must("Continue watching")
     shot("before-09-continue-watching")
     settings_mode("Light")
-    selected = must("Light")
-    if selected.get("checked") != "true":
-        raise RuntimeError("Cinematic baseline did not select Light")
+    must("Light")
+    if preference(prefs(), "theme") != "light":
+        raise RuntimeError("Popcorn 3 baseline did not persist Light")
     shot("before-07-settings-light")
     click("Home tab")
     must("Continue watching")
@@ -257,7 +257,7 @@ def baseline_pass(path):
     old = prefs()
     if preference(old, "theme") != "light" or not preference(old, "folder") or not any(resume_values(old).values()):
         raise RuntimeError("Baseline did not persist theme, SAF folder and playback resume point")
-    record_result("validated", "Pinned cinematic before build, picker, play/pause, seek and resume",
+    record_result("validated", "Pinned Popcorn 3 before build, picker, play/pause, seek and resume",
                   BASELINE_SHA + "; same emulator and debug signer")
     return old
 
@@ -774,10 +774,210 @@ def best_effort_reset():
             pass
 
 
+def motion_clip(name, seconds, block):
+    """Save on-device frames; a file alone does not prove which effects are visible."""
+    recording = record_start(name, seconds)
+    try:
+        time.sleep(0.55)  # Give the emulator recorder time to attach.
+        block()
+    finally:
+        record_end(recording)
+
+
+def cold_motion_pass(theme):
+    settings_mode(theme)
+    if preference(prefs(), "theme") != theme.lower():
+        raise RuntimeError(f"Cold launch did not start from saved {theme} appearance")
+    force_stop()
+    key(3)
+    shell("settings", "put", "global", "animator_duration_scale", "3")
+    try:
+        def launch():
+            start_app(wait=False)
+            for i in range(1, 7):
+                shot(f"signature-launch-{theme.lower()}-frame-{i}")
+                time.sleep(0.13)
+            must("Home tab")
+            must("Continue watching")
+            shot(f"signature-launch-{theme.lower()}-settled")
+        motion_clip(f"signature-launch-{theme.lower()}", 19, launch)
+    finally:
+        shell("settings", "put", "global", "animator_duration_scale", "1")
+    record_result("validated", f"{theme} cold launch reached the actual library",
+                  "Launch recording is slowed only for inspection; visual motion requires review")
+
+
+def tab_center(name):
+    a, b, c, d = bounds(must(name))
+    return (a + c) // 2, (b + d) // 2
+
+
+def signature_dock_pass():
+    click("Home tab")
+    names = ("Movies tab", "TV Shows tab", "Home tab")
+    movies, shows, home = [tab_center(name) for name in names]
+
+    def tap_xy(xy):
+        shell("input", "tap", str(xy[0]), str(xy[1]))
+
+    def switch():
+        # One ADB command sends an actual tap burst quickly enough to interrupt
+        # the in-progress direction animation. No delays are added to the app.
+        burst = [movies, home, movies, shows]
+        taps = "; sleep 0.06; ".join(f"input tap {x} {y}" for x, y in burst)
+        shell(taps)
+        must("Night Shift, TV series", prefix=True)
+        shot("signature-dock-rapid-last-tv")
+        tap_xy(movies)
+        must("Coastal Signal, Movie", prefix=True)
+        shot("signature-dock-reverse-movies")
+        tap_xy(home)
+        must("Continue watching")
+        shot("signature-dock-home")
+    motion_clip("signature-dock-direction-and-rapid", 21, switch)
+    record_result("validated", "Rapid tab taps settle on TV; reverse selection reaches Movies and Home")
+
+
+def signature_theme_pass():
+    settings_mode("Dark")
+
+    def switch():
+        # Start with both target buttons already in the viewport. Recording
+        # shows actual compositing; stored theme and sampled pixels prove ends.
+        samples = {}
+        for label, key_name in (("Light", "light"), ("Dark", "dark")):
+            tap(scroll_find(label))
+            must("Appearance")
+            if preference(prefs(), "theme") != key_name:
+                raise RuntimeError(f"Appearance failed to persist {label}")
+            shot(f"signature-theme-to-{key_name}-settled")
+            samples[key_name] = backdrop_luma()
+        if None in samples.values():
+            record_result("not_captured", "Signature theme pixel comparison", "Unsupported screenshot pixel format")
+        elif samples["light"] - samples["dark"] < 100:
+            raise RuntimeError("Signature theme choices did not produce distinct light/dark backgrounds")
+    motion_clip("signature-theme-circular-both-directions", 26, switch)
+    record_result("validated", "Dark → Light → Dark appearance changes persisted and remained navigable",
+                  "Circle origin, clipping and temporal curve require visual review of the recording")
+
+
+def short_reversed_pull(x, y, gap):
+    # Android 14 input supports individual touchscreen motion events. Crossing
+    # touch slop, then backing up before UP, exercises the cancellation path.
+    return shell(
+        f"input touchscreen motionevent DOWN {x} {y} && "
+        f"input touchscreen motionevent MOVE {x} {y + gap // 2} && sleep 0.12 && "
+        f"input touchscreen motionevent MOVE {x} {y + gap} && sleep 0.20 && "
+        f"input touchscreen motionevent MOVE {x} {y + gap // 3} && "
+        f"input touchscreen motionevent UP {x} {y + gap // 4}"
+    )
+
+
+def signature_refresh_pass():
+    click("Home tab")
+    must("Continue watching")
+    probe = "Motion Refresh Probe.mp4"
+    label = "Motion Refresh Probe, Movie"
+    push_media({probe: fixture_files()["coastal-signal.mp4"]})
+    width, height = dimensions()
+    x, y = width // 2, int(height * .22)
+    gap = max(32, min(65, int(height * .027)))
+
+    def gestures():
+        accepted = True
+        try:
+            result = short_reversed_pull(x, y, gap).decode(errors="replace")
+            if any(word in result.lower() for word in ("error:", "usage:", "unknown")):
+                accepted = False
+        except subprocess.SubprocessError:
+            accepted = False
+        if not accepted:
+            record_result("not_captured", "Reversed pointer trajectory",
+                          "The emulator input command rejected individual events; used a short real pull instead")
+            shell("input", "swipe", str(x), str(y), str(x), str(y + gap), "500")
+        shot("signature-refresh-cancelled-settled")
+        click("Movies tab")
+        if find((label,), seconds=4, prefix=True) is not None:
+            raise RuntimeError("A below-threshold cancelled pull refreshed the library")
+        click("Home tab")
+        shell("input", "swipe", str(x), str(y), str(x), str(int(height * .66)), "620")
+        # Scanning is usually faster than a single ADB frame on this fixture.
+        # This screenshot is a candidate, never proof of an in-flight scan.
+        shot("signature-refresh-commit-frame-candidate")
+        click("Movies tab")
+        must(label, prefix=True)
+        shot("signature-refresh-imported-probe")
+
+    motion_clip("signature-refresh-partial-reverse-and-commit", 34, gestures)
+    record_result("validated", "Below-threshold pull left library unchanged; long pull imported the new local video")
+    record_result("not_captured", "In-flight scan proof", "Inspect the candidate frame or recording; file import alone does not prove indicator visibility")
+    for folder in ("/sdcard/Download/PopcornQA", "/data/media/0/Download/PopcornQA"):
+        try:
+            shell("rm", "-f", shlex.quote(f"{folder}/{probe}"))
+        except subprocess.SubprocessError:
+            continue
+    click("Refresh library")
+    deadline = time.monotonic() + 18
+    while time.monotonic() < deadline:
+        try:
+            tree = state()
+        except (subprocess.SubprocessError, ET.ParseError):
+            continue
+        # Wait for the real scan result, not a transient skeleton or an old
+        # accessible card still visible in the refresh button's first frame.
+        if (first_match(tree, ("Coastal Signal, Movie",), prefix=True) is not None
+                and first_match(tree, (label,), prefix=True) is None):
+            break
+    else:
+        raise RuntimeError("Accessible Refresh library did not remove the deleted probe")
+    shot("signature-refresh-accessible-action")
+    record_result("validated", "Accessible Refresh library action removed the deleted local probe")
+
+
+def signature_reduced_motion_pass():
+    shell("settings", "put", "global", "animator_duration_scale", "0")
+    try:
+        def explore():
+            force_stop()
+            start_app()
+            must("Home tab")
+            must("Continue watching")
+            click("Movies tab")
+            must("Coastal Signal, Movie", prefix=True)
+            shot("signature-reduced-motion-browse")
+            settings_mode("Light")
+            if preference(prefs(), "theme") != "light":
+                raise RuntimeError("Reduced-motion appearance change was not applied")
+            shot("signature-reduced-motion-theme")
+            click("Home tab")
+            click("Refresh library")
+            must("Continue watching")
+            shot("signature-reduced-motion-refresh")
+        motion_clip("signature-reduced-motion", 32, explore)
+    finally:
+        shell("settings", "put", "global", "animator_duration_scale", "1")
+    record_result("validated", "At animator scale zero, startup, dock, theme, and accessible refresh work",
+                  "No timing or frame-rate inference from the functional assertion alone")
+
+
+def signature_motion_pass():
+    # The earlier error test may have left a details screen on the stack.
+    force_stop()
+    start_app()
+    must("Home tab")
+    cold_motion_pass("Dark")
+    cold_motion_pass("Light")
+    signature_dock_pass()
+    signature_theme_pass()
+    signature_refresh_pass()
+    signature_reduced_motion_pass()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk", type=Path, default=Path("app/build/outputs/apk/debug/app-debug.apk"))
     parser.add_argument("--baseline-apk", type=Path)
+    parser.add_argument("--signature-motion", action="store_true")
     args = parser.parse_args()
     if not args.apk.is_file() or (args.baseline_apk and not args.baseline_apk.is_file()):
         parser.error("Requested APK is missing")
@@ -799,6 +999,8 @@ def main():
         follow_system_pass()
         display_pass()
         recovery_pass()
+        if args.signature_motion:
+            signature_motion_pass()
         clean_install_empty()
     except Exception as error:
         record_result("not_captured", "Suite interrupted", str(error))

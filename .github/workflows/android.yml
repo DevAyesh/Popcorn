@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  POPCORN_ANDROID_BASELINE_SHA: a83314eda1bb7a282daba1bab53e3e50255b7c93
+  POPCORN_ANDROID_BASELINE_SHA: 5ac378fafb17b0c4e8bcbd8a3faf264a7e431e50
 
 jobs:
   build:
@@ -96,7 +96,7 @@ jobs:
         with:
           name: popcorn-qa-baseline-apk
           path: android/baseline-apk
-      - name: Verify upgrade and Popcorn 3 UI on the Pixel 6 emulator
+      - name: Verify Popcorn 3 upgrade and Signature Motion on the Pixel 6 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -105,7 +105,7 @@ jobs:
           profile: pixel_6
           disable-animations: false
           working-directory: android
-          script: python3 tools/device_smoke.py --baseline-apk baseline-apk/app-debug.apk
+          script: python3 tools/device_smoke.py --baseline-apk baseline-apk/app-debug.apk --signature-motion
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -52,3 +52,10 @@ controls use stable Material 3 primitives, not a requirement to upgrade the
 platform or use unreleased Expressive components. The generated desktop-derived
 palette remains intact. No manual TMDB re-matching or desktop mpv codec parity
 is implied by this preview.
+
+## Signature motion preview
+
+The existing Android branch now includes the optional rounded wordmark launch,
+elastic floating dock, in-place circular theme reveal and gesture-driven Popcorn
+refresh. See [signature motion](docs/signature-motion.md) for editable artwork,
+timings, reduced-motion behavior and device testing.
