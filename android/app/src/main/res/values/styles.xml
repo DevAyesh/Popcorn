@@ -1,8 +1,8 @@
 <resources>
     <string name="app_name">Popcorn</string>
     <color name="cinema_launcher_background">#1C1C1E</color>
-    <color name="cinema_start_dark">#101011</color>
-    <color name="cinema_start_light">#F5F5F4</color>
+    <color name="cinema_start_dark">#0C0C0E</color>
+    <color name="cinema_start_light">#FAFAFB</color>
 
     <style name="PopcornDarkTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans-serif</item>
@@ -24,5 +24,23 @@
         <item name="android:windowLightStatusBar">true</item>
     </style>
 
-    <style name="AppTheme" parent="PopcornLightTheme"/>
+    <style name="CinemaDarkSplash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/cinema_start_dark</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/cinema_splash_static</item>
+        <item name="postSplashScreenTheme">@style/PopcornDarkTheme</item>
+        <item name="android:statusBarColor">@color/cinema_start_dark</item>
+        <item name="android:navigationBarColor">@color/cinema_start_dark</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="CinemaLightSplash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/cinema_start_light</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/cinema_splash_static</item>
+        <item name="postSplashScreenTheme">@style/PopcornLightTheme</item>
+        <item name="android:statusBarColor">@color/cinema_start_light</item>
+        <item name="android:navigationBarColor">@color/cinema_start_dark</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="AppTheme" parent="CinemaLightSplash" />
 </resources>

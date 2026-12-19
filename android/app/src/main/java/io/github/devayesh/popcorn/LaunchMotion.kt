@@ -2,7 +2,6 @@ package io.github.devayesh.popcorn
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
-import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.app.Activity
@@ -11,11 +10,13 @@ import android.os.Build
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import androidx.annotation.RequiresApi
+import androidx.core.splashscreen.SplashScreen
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 
 /**
- * Keep the system's starting window and animate its exit; never add a second overlay. Explicit
- * preferences override the next Android 12+ starting window; system mode clears the override.
- * On older Android versions the native theme-colored window hands off to the activity unchanged.
+ * Install the existing native starting window before Activity.onCreate. On Android 12+ the
+ * platform starts the short vector motion when it can; earlier releases use the same static
+ * logo via AndroidX. No overlay, hold condition, I/O, or delayed content draw is added.
  */
 internal fun configureCinemaLaunch(
     activity: Activity,
@@ -24,47 +25,43 @@ internal fun configureCinemaLaunch(
     fresh: Boolean,
     motionAllowed: Boolean = true,
 ) {
+    val splash = activity.installSplashScreen()
+    // installSplashScreen applies the system-selected post theme before our persisted preference.
+    activity.setTheme(if (light) R.style.PopcornLightTheme else R.style.PopcornDarkTheme)
+
     if (Build.VERSION.SDK_INT >= 31) {
-        configurePlatformSplash(activity, light, preference, fresh, motionAllowed)
+        if (fresh && motionAllowed && ValueAnimator.areAnimatorsEnabled()) {
+            addNativeExit(activity, splash)
+        }
+        updateNativeStartingTheme(activity, light, preference)
     }
 }
 
 @RequiresApi(31)
-private fun configurePlatformSplash(
-    activity: Activity,
-    light: Boolean,
-    preference: String,
-    fresh: Boolean,
-    motionAllowed: Boolean,
-) {
-    val splash = activity.splashScreen
-    if (fresh && motionAllowed && ValueAnimator.areAnimatorsEnabled()) {
-        splash.setOnExitAnimationListener { view ->
-            if (!ValueAnimator.areAnimatorsEnabled() || activity.isFinishing || activity.isDestroyed) {
-                view.remove()
-                return@setOnExitAnimationListener
-            }
-            val effects = mutableListOf<Animator>(ObjectAnimator.ofFloat(view, View.ALPHA, 1f, 0f))
-            view.iconView?.let { icon ->
-                effects += ObjectAnimator.ofFloat(icon, View.SCALE_X, 1f, 1.045f)
-                effects += ObjectAnimator.ofFloat(icon, View.SCALE_Y, 1f, 1.045f)
-            }
-            AnimatorSet().apply {
-                playTogether(effects)
-                duration = 300
-                interpolator = DecelerateInterpolator()
-                addListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) = view.remove()
-                })
-                start()
-            }
-        }
-    }
-
-    // On the first upgrade from the old preview, the starting window may already be visible before
-    // we can recover the previous preference. The system uses the corrected theme next launch.
-    splash.setSplashScreenTheme(when (preference) {
+private fun updateNativeStartingTheme(activity: Activity, light: Boolean, preference: String) {
+    // Persist the override for future system starting windows. On the first upgrade from a
+    // version without this override, its window may already be showing before we read prefs.
+    activity.splashScreen.setSplashScreenTheme(when (preference) {
         "light", "dark" -> if (light) R.style.CinemaLightSplash else R.style.CinemaDarkSplash
         else -> Resources.ID_NULL
     })
+}
+
+@RequiresApi(31)
+private fun addNativeExit(activity: Activity, splash: SplashScreen) {
+    splash.setOnExitAnimationListener { provider ->
+        if (!ValueAnimator.areAnimatorsEnabled() || activity.isFinishing || activity.isDestroyed) {
+            provider.remove()
+            return@setOnExitAnimationListener
+        }
+        // Some platform launches use a solid starting surface with no icon view.
+        ObjectAnimator.ofFloat(provider.view, View.ALPHA, 1f, 0f).apply {
+            duration = 235
+            interpolator = DecelerateInterpolator()
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) = provider.remove()
+            })
+            start()
+        }
+    }
 }

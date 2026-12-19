@@ -2,7 +2,7 @@ name: Android preview
 
 on:
   push:
-    branches: [feat/android, feat/android-cinematic-redesign]
+    branches: [feat/android, feat/android-cinematic-redesign, feat/android-popcorn-3-modern-ui]
     paths: ['android/**', 'ui/css/tokens.css', '.github/workflows/android.yml']
   pull_request:
     paths: ['android/**', 'ui/css/tokens.css', '.github/workflows/android.yml']
@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  POPCORN_ANDROID_BASELINE_SHA: fb1b695bed90b74808fd0a0394454861a0850020
+  POPCORN_ANDROID_BASELINE_SHA: a83314eda1bb7a282daba1bab53e3e50255b7c93
 
 jobs:
   build:
@@ -50,6 +50,17 @@ jobs:
           cd "$RUNNER_TEMP/popcorn-android-before/android"
           ./gradlew :app:assembleDebug
           test -f app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify before and after APK signing identities match
+        run: |
+          set -euo pipefail
+          signer="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          fingerprint() {
+            "$signer" verify --print-certs "$1" |
+              awk -F ': ' '/^Signer #1 certificate SHA-256 digest:/ { print $2 }'
+          }
+          before="$(fingerprint "$RUNNER_TEMP/popcorn-android-before/android/app/build/outputs/apk/debug/app-debug.apk")"
+          after="$(fingerprint app/build/outputs/apk/debug/app-debug.apk)"
+          test -n "$before" && test "$before" = "$after"
       - uses: actions/upload-artifact@v4
         with:
           name: popcorn-android-debug
@@ -85,7 +96,7 @@ jobs:
         with:
           name: popcorn-qa-baseline-apk
           path: android/baseline-apk
-      - name: Verify upgrade and cinematic UI on the Pixel 6 emulator
+      - name: Verify upgrade and Popcorn 3 UI on the Pixel 6 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34

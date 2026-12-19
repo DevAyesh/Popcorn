@@ -1,22 +1,26 @@
-# Popcorn Cinema on Android
+# Popcorn 3 on Android
 
-Popcorn organizes and plays movies and episodes already on your device.
-Choose a folder, browse the library and resume playback without an account.
-Files are never moved, copied or uploaded. This Android preview does not change
-the macOS app.
+Popcorn turns a folder of local movies and episodes into a cinematic media library.
+The 3.0 preview replaces the Android browsing, details, search, and settings UI
+with Kotlin/Jetpack Compose. It keeps the existing Media3 player and native
+Android storage permissions, playback history, theme preference and TMDB key.
+The macOS and Linux applications are unchanged.
 
-- Film Noir in three modes: Follow system, Light and Dark.
-- Solid bottom navigation on phones and a rail on wider layouts.
-- Artwork-first Home, Continue Watching, Movies, TV Shows and local search.
-- Full-screen details and season/episode grouping for recognizable filenames.
-- Media3 player with transport controls, timeline, fullscreen and playback options.
-- Optional TMDB artwork for exact matches, episode-specific scores, and IMDb links.
+- Artwork-led Home, a dedicated single-title resume layout, and responsive movie
+  and TV grids with a four-tab bar or navigation rail.
+- Film Noir light, dark and system appearances, with local Manrope/Inter under
+  OFL and Android system fallback for other scripts.
+- Full-screen details with true TMDB scores where matched, optional IMDb links,
+  local season and episode lists, and expandable file information.
+- Native adaptive launcher and one nonblocking, system-managed brand splash.
 
-## Build and test
+[Research and preservation checklist](docs/design-research.md) ·
+[Launcher artwork and licenses](artwork/README.md)
 
-Use JDK 17 and Android SDK Platform 35 with Build Tools 34.0.0.
-Minimum supported Android version is 6.0 (API 23), subject to device decoder
-support for individual formats.
+## Build
+
+Use JDK 17, Android SDK 35 and Build Tools 34.0.0. Minimum Android stays at API 23.
+The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 From the repository root:
 
@@ -24,27 +28,27 @@ From the repository root:
     cd android
     ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 
-On Windows use `gradlew.bat`. The preview APK is at
-`app/build/outputs/apk/debug/app-debug.apk`. To update over a previous build
-without resetting settings, sign it with the same signing identity as the
-installed app. Do not uninstall a library you want to preserve without first
-understanding that Android removes the app's private settings.
+On Windows use `gradlew.bat`. The workflow captures actual device evidence with
+Android 14 when available. Pinned baseline and current builds are signed
+together for the upgrade check. APKs from separate debug runners may have
+different signatures; do not uninstall an existing app if you need to preserve
+its private settings.
 
-See [design and QA notes](DESIGN.md) for references, visual direction and
-verification boundaries. The Android CI workflow builds the APK and captures
-real emulator evidence; its artifacts are debug previews, not public releases.
+## Local media and optional metadata
 
-## Metadata and playback
+Choose a folder in Android’s system picker. Popcorn only reads the folder you
+authorize. Local playback does not need an account or service. A TMDB key in
+Settings is optional and stored privately; do not share it. The app sends
+cleaned titles and episode numbers to TMDB only when configured, not your
+video files. Ambiguous titles stay playable without an assigned rating.
+IMDb links are external; their presence does not make TMDB scores IMDb scores.
 
-TMDB is optional. Add a v3 key or v4 read-access token in Settings, where it is
-verified before it is saved. It is kept in app-private preferences; don't put
-keys in screenshots or source. TMDB gets cleaned titles, optional years and
-episode numbers, not your files. Matches enrich the card with a TMDB score
-only if votes exist. IMDb links go to the matching title, when present.
-Local play and folder selection work without credentials. Offline viewing
-doesn't remove previously cached metadata.
+## Implementation boundaries
 
-Playback choices cover fit, speed, fullscreen, audio tracks and supported
-embedded subtitles. External subtitles, manual matching, and mpv codec parity
-are not included. TV grouping uses conservative filename matching and keeps
-unmatched files accessible. This repository follows [GPL-3.0](../LICENSE).
+The Compose migration retains Android Views for the existing Media3 playback
+surface and local frame extraction where appropriate. There is no second
+player or separate artwork service. Editorial hierarchy and compact animated
+controls use stable Material 3 primitives, not a requirement to upgrade the
+platform or use unreleased Expressive components. The generated desktop-derived
+palette remains intact. No manual TMDB re-matching or desktop mpv codec parity
+is implied by this preview.

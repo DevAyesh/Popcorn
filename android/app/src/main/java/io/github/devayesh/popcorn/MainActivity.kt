@@ -12,6 +12,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.ViewModelProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var library: LibraryScreen
     private lateinit var root: LinearLayout
     private lateinit var palette: Palette
+    private var lightMode = false
     private val videoArtwork by lazy { VideoArtwork(this) }
     private val tmdb by lazy { TmdbClient(java.io.File(cacheDir, "tmdb-catalog")) }
     private var expanded = false
@@ -64,10 +66,10 @@ class MainActivity : ComponentActivity() {
             "dark" -> false
             else -> systemLight
         }
-        palette = if (light) PopcornTokens.light else PopcornTokens.dark
-        setTheme(if (light) R.style.PopcornLightTheme else R.style.PopcornDarkTheme)
-        super.onCreate(savedInstanceState)
+        lightMode = light
+        palette = cinemaViewPalette(dark = !light)
         configureCinemaLaunch(this, light, preference = appearance, fresh = savedInstanceState == null)
+        super.onCreate(savedInstanceState)
         val ui = PopcornUi(this, palette)
         val cinema = PopcornUi(this, PopcornTokens.dark)
         root = ui.column().apply { setBackgroundColor(palette.velvet) }
@@ -79,7 +81,9 @@ class MainActivity : ComponentActivity() {
         }
         val page = LibraryPage.entries.find { it.name == savedInstanceState?.getString("page") } ?: LibraryPage.HOME
         library = LibraryScreen(
-            this, ui, page, savedInstanceState?.getString("query").orEmpty(),
+            this, page, savedInstanceState?.getString("query").orEmpty(),
+            model = ViewModelProvider(this)[CinemaLibraryModel::class.java],
+            dark = !light,
             appearance = appearance,
             choose = { picker.launch(null) },
             refresh = ::refresh,
@@ -124,11 +128,12 @@ class MainActivity : ComponentActivity() {
         if (uri != null) {
             selected = Film(Uri.parse(uri), savedInstanceState.getString("title").orEmpty())
             showVideo()
+            if (savedInstanceState.getBoolean("fullscreen")) fullscreen(true)
         }
     }
 
     private fun setBars(playing: Boolean) {
-        val light = !playing && palette == PopcornTokens.light
+        val light = !playing && lightMode
         val transparent = android.graphics.Color.TRANSPARENT
         val style = if (light) SystemBarStyle.light(transparent, 0x66000000) else SystemBarStyle.dark(transparent)
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
@@ -274,6 +279,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("page", library.page.name)
         outState.putString("query", library.query)
+        outState.putBoolean("fullscreen", expanded)
         selected?.let {
             outState.putString("playing", it.uri.toString())
             outState.putString("title", it.name)

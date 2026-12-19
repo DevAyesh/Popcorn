@@ -4,31 +4,31 @@
     <target android:name="bucket">
         <aapt:attr name="android:animation">
             <set android:ordering="together">
-                <objectAnimator android:propertyName="scaleX" android:valueFrom=".93" android:valueTo="1"
-                    android:valueType="floatType" android:duration="270" android:interpolator="@android:interpolator/decelerate_quad" />
-                <objectAnimator android:propertyName="scaleY" android:valueFrom=".93" android:valueTo="1"
-                    android:valueType="floatType" android:duration="270" android:interpolator="@android:interpolator/decelerate_quad" />
+                <objectAnimator android:propertyName="scaleX" android:valueFrom=".91" android:valueTo="1"
+                    android:valueType="floatType" android:duration="310" android:interpolator="@android:interpolator/decelerate_quad" />
+                <objectAnimator android:propertyName="scaleY" android:valueFrom=".91" android:valueTo="1"
+                    android:valueType="floatType" android:duration="310" android:interpolator="@android:interpolator/decelerate_quad" />
             </set>
         </aapt:attr>
     </target>
     <target android:name="kernel_left">
         <aapt:attr name="android:animation">
-            <objectAnimator android:propertyName="translateY" android:valueFrom="-5" android:valueTo="0"
-                android:valueType="floatType" android:startOffset="45" android:duration="235"
+            <objectAnimator android:propertyName="translateY" android:valueFrom="-4.5" android:valueTo="0"
+                android:valueType="floatType" android:startOffset="34" android:duration="244"
                 android:interpolator="@android:interpolator/decelerate_quad" />
         </aapt:attr>
     </target>
     <target android:name="kernel_middle">
         <aapt:attr name="android:animation">
-            <objectAnimator android:propertyName="translateY" android:valueFrom="-7" android:valueTo="0"
-                android:valueType="floatType" android:startOffset="70" android:duration="280"
+            <objectAnimator android:propertyName="translateY" android:valueFrom="-5.5" android:valueTo="0"
+                android:valueType="floatType" android:startOffset="62" android:duration="265"
                 android:interpolator="@android:interpolator/decelerate_quad" />
         </aapt:attr>
     </target>
     <target android:name="kernel_right">
         <aapt:attr name="android:animation">
-            <objectAnimator android:propertyName="translateY" android:valueFrom="-4" android:valueTo="0"
-                android:valueType="floatType" android:startOffset="100" android:duration="210"
+            <objectAnimator android:propertyName="translateY" android:valueFrom="-3.5" android:valueTo="0"
+                android:valueType="floatType" android:startOffset="86" android:duration="225"
                 android:interpolator="@android:interpolator/decelerate_quad" />
         </aapt:attr>
     </target>
