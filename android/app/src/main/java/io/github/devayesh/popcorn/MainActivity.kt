@@ -27,6 +27,7 @@ import androidx.media3.ui.PlayerView
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MainActivity : ComponentActivity() {
     private data class Film(val uri: Uri, val name: String)
     private val preferences by lazy { getSharedPreferences("popcorn", MODE_PRIVATE) }
