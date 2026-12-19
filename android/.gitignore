@@ -7,3 +7,4 @@ local.properties
 
 device-evidence/
 __pycache__/
+/baseline-apk/
