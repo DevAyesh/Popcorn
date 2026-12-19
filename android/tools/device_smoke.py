@@ -70,7 +70,20 @@ def shot(name):
 try:
     video = Path(__file__).parent / "fixtures" / "popcorn-qa.mp4"
     adb("shell", "mkdir", "-p", "/sdcard/Download/PopcornQA")
-    adb("push", str(video), "/sdcard/Download/PopcornQA/Popcorn QA Demo.mp4")
+    # Write through the shell UID: Android's scoped storage can deny adbd's sync writer.
+    path = "/sdcard/Download/PopcornQA/Popcorn QA Demo.mp4"
+    try:
+        subprocess.run(["adb", "shell", f"cat > '{path}'"], input=video.read_bytes(), check=True, timeout=25)
+    except subprocess.CalledProcessError:
+        # The Google APIs test image supports root. Stage in the real media directory if needed.
+        adb("root")
+        adb("wait-for-device")
+        real_path = "/data/media/0/Download/PopcornQA/Popcorn QA Demo.mp4"
+        adb("shell", "mkdir", "-p", "/data/media/0/Download/PopcornQA")
+        adb("push", str(video), real_path)
+        adb("shell", "chown", "-R", "1023:1023", "/data/media/0/Download/PopcornQA")
+        adb("shell", "restorecon", "-R", "/data/media/0/Download/PopcornQA")
+    adb("shell", "ls", "-la", "/sdcard/Download/PopcornQA")
     adb("install", "-r", "app/build/outputs/apk/debug/app-debug.apk")
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
     click("Choose folder")
