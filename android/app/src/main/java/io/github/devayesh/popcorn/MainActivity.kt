@@ -181,7 +181,8 @@ class MainActivity : ComponentActivity() {
                 preferences.edit().putString("tmdb_key", key).apply()
                 tmdb.invalidate()
             },
-            play = { film -> openVideo(film) }
+            play = { film -> openVideo(film) },
+            playbackPreferences = mediaPreferences,
         )
         cinemaPlayer = CinemaPlayer(this, cinema, onBack = ::closeVideo, onFullscreen = ::fullscreen,
             windowBrightness = ::currentBrightness, setWindowBrightness = ::adjustBrightness,
