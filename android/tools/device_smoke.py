@@ -1073,6 +1073,9 @@ def signature_refresh_pass():
         if find((label,), seconds=4, prefix=True) is not None:
             raise RuntimeError("A below-threshold cancelled pull refreshed the library")
         click("Home tab")
+        # Dock selection changes immediately, but the previous page still owns
+        # touch during fade-out. Start the pull only on the mounted Home list.
+        must("Continue watching")
         shell("input", "swipe", str(x), str(y), str(x), str(int(height * .66)), "620")
         # Scanning is usually faster than a single ADB frame on this fixture.
         # This screenshot is a candidate, never proof of an in-flight scan.
@@ -1081,7 +1084,7 @@ def signature_refresh_pass():
         must(label, prefix=True)
         shot("signature-refresh-imported-probe")
 
-    motion_clip("signature-refresh-partial-reverse-and-commit", 34, gestures)
+    motion_clip("signature-refresh-partial-reverse-and-commit", 45, gestures)
     record_result("validated", "Below-threshold pull left library unchanged; long pull imported the new local video")
     record_result("not_captured", "In-flight scan proof", "Inspect the candidate frame or recording; file import alone does not prove indicator visibility")
     for folder in ("/sdcard/Download/PopcornQA", "/data/media/0/Download/PopcornQA"):
