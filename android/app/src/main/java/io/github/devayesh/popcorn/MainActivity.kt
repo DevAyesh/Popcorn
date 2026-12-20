@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
     private var enteringPip = false
     private var resumeAfterSubtitle = false
     private var resumeAfterRotation = false
+    private var cancelTitleLookup: (() -> Unit)? = null
     private val mediaPreferences by lazy { PlaybackPreferences(preferences) }
     private lateinit var root: LinearLayout
     private lateinit var themeWipe: ThemeWipeController
@@ -363,6 +364,18 @@ class MainActivity : ComponentActivity() {
             identity.episodeTitle?.takeIf { it.isNotBlank() }?.let { "$code · $it" } ?: code
         } else null
         cinemaPlayer.showTitle(identity.seriesTitle ?: identity.displayTitle, byline)
+        cancelTitleLookup?.invoke()
+        cancelTitleLookup = null
+        val key = preferences.getString("tmdb_key", null)?.takeIf(String::isNotBlank)
+        if (byline != null && key != null && identity.seriesTitle != null) {
+            val episodeCode = byline.substringBefore(" · ")
+            cancelTitleLookup = tmdb.findEpisodePreview(film, key) { response ->
+                val label = response.value?.title?.takeIf(String::isNotBlank)
+                if (label != null && !isDestroyed && selected?.uri == film.uri && selected?.identity == identity) {
+                    cinemaPlayer.setEpisodeByline("$episodeCode · $label")
+                }
+            }
+        }
         updateEpisodeNavigation()
         library.view.visibility = View.GONE
         cinemaPlayer.view.visibility = View.VISIBLE
@@ -518,6 +531,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun closeVideo() {
+        cancelTitleLookup?.invoke()
+        cancelTitleLookup = null
         if (expanded) fullscreen(false)
         releaseVideo()
         selected = null
@@ -572,6 +587,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         if (::themeWipe.isInitialized) themeWipe.close()
         if (::cinemaPlayer.isInitialized) releaseVideo()
+        cancelTitleLookup?.invoke()
         scanTask?.cancel(true)
         scanner.shutdownNow()
         videoArtwork.close()

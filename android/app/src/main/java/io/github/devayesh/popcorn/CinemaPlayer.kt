@@ -346,12 +346,16 @@ internal class CinemaPlayer(
 
     fun showTitle(value: String, byline: String? = null) {
         title.text = value
-        titleByline.text = byline
-        titleByline.visibility = if (byline.isNullOrBlank()) View.GONE else View.VISIBLE
+        setEpisodeByline(byline)
         error.visibility = View.GONE
         scrubbing = false
         setControls(true, animate = false)
         restartAutoHide()
+    }
+
+    fun setEpisodeByline(byline: String?) {
+        titleByline.text = byline
+        titleByline.visibility = if (byline.isNullOrBlank()) View.GONE else View.VISIBLE
     }
 
     fun updateEpisodes(items: List<EpisodeChoice>, index: Int) {
