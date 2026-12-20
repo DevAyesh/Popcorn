@@ -76,7 +76,7 @@ jobs:
   android-device:
     runs-on: ubuntu-latest
     needs: build
-    timeout-minutes: 30
+    timeout-minutes: 48
     steps:
       - uses: actions/checkout@v4
       - name: Enable emulator hardware acceleration
@@ -96,7 +96,7 @@ jobs:
         with:
           name: popcorn-qa-baseline-apk
           path: android/baseline-apk
-      - name: Verify Popcorn 3 upgrade and Signature Motion on the Pixel 6 emulator
+      - name: Verify Popcorn upgrade, library and player on the Pixel 6 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -105,7 +105,7 @@ jobs:
           profile: pixel_6
           disable-animations: false
           working-directory: android
-          script: python3 tools/device_smoke.py --baseline-apk baseline-apk/app-debug.apk --signature-motion
+          script: python3 tools/device_smoke.py --baseline-apk baseline-apk/app-debug.apk --signature-motion --android-refinement
       - uses: actions/upload-artifact@v4
         if: always()
         with:
