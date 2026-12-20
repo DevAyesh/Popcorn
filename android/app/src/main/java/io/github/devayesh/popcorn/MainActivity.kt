@@ -1,6 +1,14 @@
 package io.github.devayesh.popcorn
 
 import android.content.Intent
+import android.app.PictureInPictureParams
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.provider.Settings
+import android.util.Rational
+import android.view.WindowManager
+import android.media.AudioManager
+import android.widget.Toast
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
@@ -36,6 +44,13 @@ class MainActivity : ComponentActivity() {
     private var selected: Film? = null
     private var player: ExoPlayer? = null
     private lateinit var library: LibraryScreen
+    private lateinit var libraryModel: CinemaLibraryModel
+    private var playerOrientation = 0
+    private var initialBrightness: Float? = null
+    private var enteringPip = false
+    private var resumeAfterSubtitle = false
+    private var resumeAfterRotation = false
+    private val mediaPreferences by lazy { PlaybackPreferences(preferences) }
     private lateinit var root: LinearLayout
     private lateinit var themeWipe: ThemeWipeController
     private var activeAppearance = "system"
@@ -63,6 +78,38 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val subtitlePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val film = selected
+        if (uri == null || film == null) return@registerForActivityResult
+        val displayName = runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull()
+        val mime = subtitleMime(displayName, runCatching { contentResolver.getType(uri) }.getOrNull())
+        if (mime == null) {
+            Toast.makeText(this, "Choose an SRT, WebVTT, SSA, ASS, or TTML subtitle.", Toast.LENGTH_LONG).show()
+            return@registerForActivityResult
+        }
+        val persisted = runCatching {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }.isSuccess
+        temporarySubtitle = film.uri.toString() to (uri to mime)
+        if (persisted) mediaPreferences.saveSubtitle(film.uri.toString(), uri.toString(), mime)
+        val position = player?.currentPosition ?: preferences.getLong("resume:${film.uri}", 0L)
+        val media = player
+        if (media != null) {
+            val shouldPlay = resumeAfterSubtitle || media.playWhenReady
+            media.setMediaItem(playableItem(film), position)
+            media.prepare()
+            media.playWhenReady = shouldPlay
+        } else {
+            preferences.edit().putLong("resume:${film.uri}", position).apply()
+            startVideo(autoplay = resumeAfterSubtitle)
+        }
+        resumeAfterSubtitle = false
+    }
+    private var temporarySubtitle: Pair<String, Pair<Uri, String>>? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val appearance = preferences.getString("theme", "system").orEmpty()
         val systemLight = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
@@ -84,15 +131,12 @@ class MainActivity : ComponentActivity() {
         val host = FrameLayout(this).apply { addView(root, FrameLayout.LayoutParams(-1, -1)) }
         themeWipe = ThemeWipeController(host) { ui.motionEnabled() }
         setBars(playing = false)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val space = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(space.left, space.top, space.right, space.bottom)
-            insets
-        }
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        libraryModel = ViewModelProvider(this)[CinemaLibraryModel::class.java]
         val page = LibraryPage.entries.find { it.name == savedInstanceState?.getString("page") } ?: LibraryPage.HOME
         library = LibraryScreen(
             this, page, savedInstanceState?.getString("query").orEmpty(),
-            model = ViewModelProvider(this)[CinemaLibraryModel::class.java],
+            model = libraryModel,
             dark = !light,
             appearance = appearance,
             launchBrand = firstHome && page == LibraryPage.HOME,
@@ -137,18 +181,30 @@ class MainActivity : ComponentActivity() {
                 preferences.edit().putString("tmdb_key", key).apply()
                 tmdb.invalidate()
             },
-            play = { film ->
-                selected = film
-                showVideo()
-                startVideo(autoplay = true)
-            }
+            play = { film -> openVideo(film) }
         )
-        cinemaPlayer = CinemaPlayer(this, cinema, onBack = ::closeVideo, onFullscreen = ::fullscreen)
+        cinemaPlayer = CinemaPlayer(this, cinema, onBack = ::closeVideo, onFullscreen = ::fullscreen,
+            windowBrightness = ::currentBrightness, setWindowBrightness = ::adjustBrightness,
+            orientation = { playerOrientation }, setOrientation = { applyOrientation(it) }, rotate = ::rotatePlayer,
+            pickSubtitle = {
+                resumeAfterSubtitle = player?.playWhenReady == true
+                // MIME types vary across document providers; validate before attaching.
+                subtitlePicker.launch(arrayOf("*/*"))
+            },
+            enterPip = (::putInPip).takeIf { supportsPip() },
+            autoNext = { mediaPreferences.autoNext }, setAutoNext = { mediaPreferences.autoNext = it },
+            defaultFit = { mediaPreferences.defaultFit }, setDefaultFit = { mediaPreferences.defaultFit = it })
+        ViewCompat.setOnApplyWindowInsetsListener(library.view) { view, insets ->
+            val space = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(space.left, space.top, space.right, space.bottom)
+            insets
+        }
         root.addView(library.view, LinearLayout.LayoutParams(-1, -1))
         root.addView(cinemaPlayer.view, LinearLayout.LayoutParams(-1, -1))
         setContentView(host)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (cinemaPlayer.unlockIfLocked()) return
                 if (expanded) fullscreen(false)
                 else if (selected != null) closeVideo()
                 else if (!library.back()) {
@@ -160,8 +216,14 @@ class MainActivity : ComponentActivity() {
         refresh()
         val uri = savedInstanceState?.getString("playing")
         if (uri != null) {
-            selected = Film(Uri.parse(uri), savedInstanceState.getString("title").orEmpty())
+            val savedUri = Uri.parse(uri)
+            selected = libraryModel.ui.value.films.firstOrNull { it.uri == savedUri }
+                ?: Film(savedUri, savedInstanceState.getString("title").orEmpty(), location = restoreMediaLocation(savedInstanceState))
+            initialBrightness = window.attributes.screenBrightness
+            playerOrientation = savedInstanceState.getInt("playerOrientation", mediaPreferences.orientation)
+            resumeAfterRotation = savedInstanceState.getBoolean("playerAutoplay", false)
             showVideo()
+            applyOrientation(playerOrientation, persist = false)
             if (savedInstanceState.getBoolean("fullscreen")) fullscreen(true)
         }
     }
@@ -198,6 +260,14 @@ class MainActivity : ComponentActivity() {
                         else -> "${films.size} videos · Stored on your device"
                     }
                     library.update(films, message, folderName = folderName)
+                    selected?.let { current ->
+                        films.firstOrNull { it.uri == current.uri }?.let { canonical ->
+                            if (current.identity != canonical.identity) {
+                                selected = canonical
+                                showVideo()
+                            } else updateEpisodeNavigation()
+                        }
+                    }
                 }.onFailure {
                     library.update(emptyList(), "Could not scan this folder. Choose it again to restore access.", folderName = folderName, preserve = true)
                 }
@@ -238,78 +308,226 @@ class MainActivity : ComponentActivity() {
         return films.sortedBy { it.name.lowercase() } to false
     }
 
+    private fun openVideo(film: Film, autoplay: Boolean = true) {
+        val continuing = selected != null
+        if (continuing && selected?.uri == film.uri) return
+        val existing = player
+        cinemaPlayer.stopInteraction()
+        if (!continuing) {
+            initialBrightness = window.attributes.screenBrightness
+            cinemaPlayer.resetSession()
+        }
+        if (existing != null) savePlayback(existing)
+        selected = film
+        showVideo()
+        if (existing != null) {
+            existing.setMediaItem(playableItem(film), preferences.getLong("resume:${film.uri}", 0L))
+            existing.prepare()
+            existing.playWhenReady = autoplay
+        } else startVideo(autoplay)
+        if (!continuing) applyOrientation(mediaPreferences.orientation, persist = false)
+        library.updateResume()
+    }
+
     private fun showVideo() {
-        cinemaPlayer.showTitle(LibraryRules.title(selected?.name.orEmpty()))
+        val film = selected ?: return
+        val identity = film.identity
+        val season = identity.season
+        val episode = identity.episodeNumber
+        val byline = if (season != null && episode != null) {
+            val code = String.format(java.util.Locale.ROOT, "S%02dE%02d", season, episode)
+            identity.episodeTitle?.takeIf { it.isNotBlank() }?.let { "$code · $it" } ?: code
+        } else null
+        cinemaPlayer.showTitle(identity.seriesTitle ?: identity.displayTitle, byline)
+        updateEpisodeNavigation()
         library.view.visibility = View.GONE
         cinemaPlayer.view.visibility = View.VISIBLE
         setBars(playing = true)
+        syncImmersion()
+    }
+
+    private fun updateEpisodeNavigation() {
+        val film = selected ?: return
+        val episodes = orderedLocalEpisodes(libraryModel.ui.value.films, film)
+        val selectedIndex = episodes.indexOfFirst { it.uri == film.uri }
+        cinemaPlayer.updateEpisodes(episodes.map { item ->
+            val id = item.identity
+            val code = String.format(java.util.Locale.ROOT, "S%02dE%02d", id.season ?: 0, id.episodeNumber ?: 0)
+            val label = id.episodeTitle?.takeIf { it.isNotBlank() }?.let { "$code · $it" } ?: "$code · ${item.name}"
+            CinemaPlayer.EpisodeChoice(label) { openVideo(item) }
+        }, selectedIndex)
     }
 
     private fun fullscreen(enabled: Boolean) {
         expanded = enabled
         cinemaPlayer.setFullscreen(enabled)
+        syncImmersion()
+    }
+
+    private fun syncImmersion() {
         val controller = WindowInsetsControllerCompat(window, root)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (enabled) controller.hide(WindowInsetsCompat.Type.systemBars())
+        if (expanded && selected != null) controller.hide(WindowInsetsCompat.Type.systemBars())
         else controller.show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun applyOrientation(choice: Int, persist: Boolean = true) {
+        playerOrientation = choice.coerceIn(0, 2)
+        if (persist) mediaPreferences.orientation = playerOrientation
+        requestedOrientation = when (playerOrientation) {
+            1 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    private fun rotatePlayer() {
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        applyOrientation(if (landscape) 1 else 2, persist = false)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val playback = selected != null
+        setBars(playing = playback)
+        if (playback) syncImmersion()
+    }
+
+    private fun currentBrightness(): Float =
+        window.attributes.screenBrightness.takeIf { it >= 0f }
+            ?: (Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f)
+
+    private fun adjustBrightness(value: Float) {
+        window.attributes = window.attributes.apply { screenBrightness = value }
+    }
+
+    private fun supportsPip(): Boolean = Build.VERSION.SDK_INT >= 26 &&
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun putInPip() {
+        if (Build.VERSION.SDK_INT < 26 || !supportsPip() || selected == null) return
+        val size = cinemaPlayer.displaySize()
+        val ratio = if (size.width > 0 && size.height > 0)
+            (size.width * size.pixelWidthHeightRatio / size.height).coerceIn(.45f, 2.3f) else 16f / 9f
+        enteringPip = runCatching {
+            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational((ratio * 1000).toInt(), 1000)).build())
+        }.getOrDefault(false)
+    }
+
+    private fun inPip(): Boolean = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode
+
+    override fun onPictureInPictureModeChanged(inPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(inPictureInPictureMode, newConfig)
+        enteringPip = false
+        cinemaPlayer.setPictureInPicture(inPictureInPictureMode)
+        if (!inPictureInPictureMode && selected != null) syncImmersion()
+    }
+
+    private fun playableItem(film: Film): MediaItem {
+        val builder = MediaItem.Builder().setUri(film.uri)
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(film.identity.displayTitle).build())
+        val path = film.uri.toString()
+        val caption = temporarySubtitle?.takeIf { it.first == path }?.second
+            ?: mediaPreferences.subtitle(path)?.let { Uri.parse(it.first) to it.second }
+        if (caption != null) {
+            val readable = runCatching {
+                contentResolver.openAssetFileDescriptor(caption.first, "r")?.use { true } == true
+            }.getOrDefault(false)
+            if (readable) builder.setSubtitleConfigurations(listOf(
+                MediaItem.SubtitleConfiguration.Builder(caption.first).setMimeType(caption.second)
+                    .setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT).build()
+            ))
+        }
+        return builder.build()
     }
 
     private fun startVideo(autoplay: Boolean) {
         val film = selected ?: return
         if (player != null) return
-        val next = ExoPlayer.Builder(this).setSeekBackIncrementMs(10_000)
-            .setSeekForwardIncrementMs(10_000).build()
+        val next = ExoPlayer.Builder(this).setSeekBackIncrementMs(PlayerGestureRules.SEEK_INCREMENT_MS)
+            .setSeekForwardIncrementMs(PlayerGestureRules.SEEK_INCREMENT_MS).build()
         player = next
         cinemaPlayer.player = next
         next.setAudioAttributes(AudioAttributes.DEFAULT, true)
         next.setHandleAudioBecomingNoisy(true)
-        val media = MediaItem.Builder().setUri(film.uri)
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(film.name).build()).build()
-        next.setMediaItem(media, preferences.getLong("resume:${film.uri}", 0L))
+        next.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                val ended = selected
+                if (playbackState != Player.STATE_ENDED || ended == null || !mediaPreferences.autoNext) return
+                // Player callbacks are delivered during state changes; move to the next item after the callback.
+                window.decorView.post {
+                    if (player !== next || selected?.uri != ended.uri || next.playbackState != Player.STATE_ENDED) return@post
+                    val queue = orderedLocalEpisodes(libraryModel.ui.value.films, ended)
+                    val index = queue.indexOfFirst { it.uri == ended.uri }
+                    if (index >= 0) queue.getOrNull(index + 1)?.let { openVideo(it) }
+                }
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                if (playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        })
+        next.setMediaItem(playableItem(film), preferences.getLong("resume:${film.uri}", 0L))
         next.prepare()
         next.playWhenReady = autoplay
     }
 
+    private fun savePlayback(current: Player) {
+        val film = selected ?: return
+        if (current.playerError != null || current.playbackState == Player.STATE_IDLE) return
+        val position = if (current.playbackState == Player.STATE_ENDED) 0L else current.currentPosition
+        val edit = preferences.edit().putLong("resume:${film.uri}", position)
+        if (current.duration > 0) edit.putLong("duration:${film.uri}", current.duration)
+        if (current.playbackState == Player.STATE_ENDED) edit.putBoolean("watched:${film.uri}", true)
+        else if (position > 0) edit.putBoolean("watched:${film.uri}", false)
+        edit.apply()
+    }
+
     private fun releaseVideo() {
         val current = player ?: return
-        val film = selected
-        if (film != null && current.playerError == null && current.playbackState != Player.STATE_IDLE) {
-            val position = if (current.playbackState == Player.STATE_ENDED) 0L else current.currentPosition
-            val edit = preferences.edit().putLong("resume:${film.uri}", position)
-            if (current.duration > 0) edit.putLong("duration:${film.uri}", current.duration)
-            if (current.playbackState == Player.STATE_ENDED) edit.putBoolean("watched:${film.uri}", true)
-            else if (position > 0) edit.putBoolean("watched:${film.uri}", false)
-            edit.apply()
-        }
+        savePlayback(current)
         cinemaPlayer.player = null
         player = null
         current.release()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private fun closeVideo() {
         if (expanded) fullscreen(false)
         releaseVideo()
         selected = null
+        temporarySubtitle = null
+        initialBrightness?.let(::adjustBrightness)
+        initialBrightness = null
+        cinemaPlayer.resetSession()
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         cinemaPlayer.view.visibility = View.GONE
         library.view.visibility = View.VISIBLE
         setBars(playing = false)
+        syncImmersion()
         library.updateResume()
     }
 
     override fun onStart() {
         super.onStart()
-        startVideo(autoplay = false)
+        startVideo(autoplay = resumeAfterRotation)
+        resumeAfterRotation = false
     }
 
     override fun onPause() {
-        player?.pause()
+        cinemaPlayer.stopInteraction()
+        if (!inPip() && !enteringPip) {
+            resumeAfterRotation = isChangingConfigurations && player?.playWhenReady == true
+            player?.pause()
+        }
         super.onPause()
     }
 
     override fun onStop() {
         if (::themeWipe.isInitialized) themeWipe.close()
         if (::library.isInitialized) library.cancelLaunch()
-        releaseVideo()
+        if (!inPip()) releaseVideo()
         super.onStop()
     }
 
@@ -317,7 +535,10 @@ class MainActivity : ComponentActivity() {
         outState.putString("page", library.page.name)
         outState.putString("query", library.query)
         outState.putBoolean("fullscreen", expanded)
+        outState.putInt("playerOrientation", playerOrientation)
+        outState.putBoolean("playerAutoplay", resumeAfterRotation)
         selected?.let {
+            it.saveLocation(outState)
             outState.putString("playing", it.uri.toString())
             outState.putString("title", it.name)
         }
@@ -326,6 +547,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (::themeWipe.isInitialized) themeWipe.close()
+        if (::cinemaPlayer.isInitialized) releaseVideo()
         scanTask?.cancel(true)
         scanner.shutdownNow()
         videoArtwork.close()
