@@ -8,3 +8,5 @@ local.properties
 device-evidence/
 __pycache__/
 /baseline-apk/
+
+/.popcorn-private-assets/

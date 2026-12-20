@@ -54,10 +54,11 @@ import androidx.compose.ui.unit.dp
 private const val InkWidth = 345f
 private const val InkHeight = 90f
 private const val InkRatio = InkWidth / InkHeight
-private const val WriteStart = 100f
-private const val LetterStagger = 45f
-private const val LetterDuration = 330f
-private const val MoveStart = 800f
+private const val WriteStart = 200f
+private const val LetterStagger = 55f
+private const val LetterDuration = 370f
+private const val BucketScaleDuration = 400f
+private const val WordmarkHoldMillis = 500L
 private val MoveDuration = SignatureTiming.HeaderMillis.toFloat()
 private val LandingEase = CubicBezierEasing(0.22f, 0.62f, 0.24f, 1f)
 
@@ -74,6 +75,8 @@ private val Letters = listOf(
     Letter(17f, "M252 55 V20 M252 37 Q254 19 271 19"),
     Letter(20f, "M284 55 V20 M284 36 C284 15 316 12 316 35 V55"),
 )
+
+private val WriteEnd = WriteStart + LetterStagger * Letters.lastIndex + LetterDuration
 
 // Cache every contour, including the separate stems/bowls in p, r and n. Each
 // freshly exposed segment uses an actual arc-length trim, not text reveals or masks.
@@ -187,6 +190,7 @@ internal fun PopcornLaunchMotion(
     bounds: Pair<Rect, Rect>?,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
+    landInHeader: Boolean = true,
 ) {
     val currentOnDone by rememberUpdatedState(onDone)
     val currentBounds by rememberUpdatedState(bounds)
@@ -204,17 +208,16 @@ internal fun PopcornLaunchMotion(
     val logo = painterResource(R.drawable.popcorn_logo)
     val clock = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        clock.animateTo(MoveStart, tween(durationMillis = MoveStart.toInt(), easing = LinearEasing))
-        if (currentBounds != null) {
-            clock.animateTo(MoveStart + MoveDuration, tween(durationMillis = MoveDuration.toInt(), easing = LinearEasing))
-        }
+        clock.animateTo(WriteEnd, tween(durationMillis = WriteEnd.toInt(), easing = LinearEasing))
+        kotlinx.coroutines.delay(WordmarkHoldMillis)
+        clock.animateTo(WriteEnd + MoveDuration, tween(durationMillis = MoveDuration.toInt(), easing = LinearEasing))
         finish()
     }
     if (!finished) {
         Canvas(modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
             .pointerInput(Unit) { detectTapGestures(onTap = { finish() }) }) {
             val elapsed = clock.value
-            val land = LandingEase.transform(((elapsed - MoveStart) / MoveDuration).coerceIn(0f, 1f))
+            val land = LandingEase.transform(((elapsed - WriteEnd) / MoveDuration).coerceIn(0f, 1f))
             val dim = 1f - land
             if (dim > 0f) drawRect(background, alpha = dim)
             val iconSize = 124.dp.toPx().coerceAtMost(size.width * 0.4f)
@@ -223,7 +226,7 @@ internal fun PopcornLaunchMotion(
             val gap = 14.dp.toPx()
             val height = iconSize + gap + nameHeight
             val top = (size.height - height) / 2f
-            val iconScale = 0.95f + 0.05f * (elapsed / WriteStart).coerceIn(0f, 1f)
+            val iconScale = 0.95f + 0.05f * (elapsed / BucketScaleDuration).coerceIn(0f, 1f)
             val startIconSize = iconSize * iconScale
             val startIcon = Rect(
                 Offset((size.width - startIconSize) / 2f, top + (iconSize - startIconSize) / 2f),
@@ -235,15 +238,15 @@ internal fun PopcornLaunchMotion(
             )
             fun local(rect: Rect) = Rect(rect.left - origin.x, rect.top - origin.y,
                 rect.right - origin.x, rect.bottom - origin.y)
-            val target = currentBounds
+            val target = currentBounds.takeIf { landInHeader }
             val landedIcon = target?.first?.let { mix(startIcon, local(it), land) } ?: startIcon
             val landedWord = target?.second?.let { mix(startWord, local(it), land) } ?: startWord
             if (landedIcon.width > 0f && landedIcon.height > 0f) {
                 translate(landedIcon.left, landedIcon.top) {
-                    with(logo) { draw(Size(landedIcon.width, landedIcon.height)) }
+                    with(logo) { draw(Size(landedIcon.width, landedIcon.height), alpha = if (target == null) dim else 1f) }
                 }
             }
-            ink.draw(this, landedWord, foreground, elapsed)
+            ink.draw(this, landedWord, foreground.copy(alpha = if (target == null) dim else 1f), elapsed)
         }
     }
 }

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.view.View
 import android.widget.ImageView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.Image
@@ -26,8 +27,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -45,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,8 +60,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -69,6 +73,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
@@ -88,6 +94,9 @@ internal fun ComposeCinemaDetails(
     seriesTitle: String? = null,
     episodes: List<Film> = emptyList(),
     onEpisode: (Film) -> Unit = {},
+    onWatched: (List<Film>, Boolean) -> Unit,
+    gridPreference: () -> Boolean,
+    onGridPreference: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -114,15 +123,37 @@ internal fun ComposeCinemaDetails(
     var fileOpen by rememberSaveable(film.uri.toString()) { mutableStateOf(false) }
     val seasons = remember(episodes) {
         episodes.groupBy { it.identity.season }
-            .entries.sortedBy { it.key ?: Int.MAX_VALUE }
+            .entries.sortedBy { seasonSortKey(it.key) }
     }
-    var selectedSeason by rememberSaveable(seriesTitle, film.uri.toString()) { mutableIntStateOf(0) }
-    val activeSeason = selectedSeason.coerceIn(0, seasons.lastIndex.coerceAtLeast(0))
-    val orderedEpisodes = remember(seasons, activeSeason) {
-        seasons.getOrNull(activeSeason)?.value.orEmpty().sortedWith(localEpisodeOrder)
+    val listState = rememberLazyListState()
+    val firstSeason = seasons.firstOrNull()?.key ?: Int.MAX_VALUE
+    var desiredSeason by rememberSaveable { mutableIntStateOf(firstSeason) }
+    val targetSeason = desiredSeason.takeIf { token -> seasons.any { (it.key ?: Int.MAX_VALUE) == token } }
+        ?: firstSeason
+    var displayedSeason by remember { mutableIntStateOf(targetSeason) }
+    val activeSeason = seasons.firstOrNull { (it.key ?: Int.MAX_VALUE) == displayedSeason } ?: seasons.firstOrNull()
+    val selectedSeasonNumber = activeSeason?.key
+    val orderedEpisodes = remember(activeSeason) { activeSeason?.value.orEmpty().sortedWith(localEpisodeOrder) }
+    var sheetOpen by rememberSaveable { mutableStateOf(false) }
+    var grid by remember { mutableStateOf(gridPreference()) }
+    var watchScope by remember { mutableStateOf<Pair<String, List<Film>>?>(null) }
+    val opacity = remember { Animatable(1f) }
+    val offset = remember { Animatable(0f) }
+    val distance = with(LocalDensity.current) { 8.dp.toPx() }
+    LaunchedEffect(targetSeason, distance) {
+        if (displayedSeason != targetSeason) {
+            coroutineScope {
+                launch { opacity.animateTo(0f, tween(105)) }
+                launch { offset.animateTo(-distance, tween(105)) }
+            }
+            displayedSeason = targetSeason
+            offset.snapTo(distance)
+        }
+        coroutineScope {
+            launch { opacity.animateTo(1f, tween(150)) }
+            launch { offset.animateTo(0f, tween(150)) }
+        }
     }
-
-    val selectedSeasonNumber = seasons.getOrNull(activeSeason)?.key
     var seasonMetadata by remember(film.identity.matchScope, selectedSeasonNumber, savedKey, revision) {
         mutableStateOf<TmdbClient.Metadata?>(null)
     }
@@ -135,7 +166,37 @@ internal fun ComposeCinemaDetails(
         TmdbMatchDialog(film, savedKey, tmdb, response?.manual == true) { fixMatch = false }
     }
 
+    if (sheetOpen && seasons.isNotEmpty()) {
+        SeasonsSheet(seasons, selectedSeasonNumber, isWatched, onSelect = { season ->
+            desiredSeason = season ?: Int.MAX_VALUE
+            sheetOpen = false
+        }, onDismiss = { sheetOpen = false })
+    }
+    watchScope?.let { (name, files) ->
+        BulkWatchedDialog(name, files, onDismiss = { watchScope = null }) { watched ->
+            onWatched(files, watched)
+            watchScope = null
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
+        val gridColumns = episodeGridColumns(minOf(maxWidth, 900.dp).value, LocalDensity.current.fontScale)
+        val columns = if (grid) gridColumns else 1
+        val rows = remember(orderedEpisodes, columns) { orderedEpisodes.chunked(columns) }
+        fun setGrid(next: Boolean) {
+            if (next == grid) return
+            val oldIndex = listState.firstVisibleItemIndex
+            val key = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == oldIndex }?.key
+            val rowIndex = rows.indexOfFirst { "episode:${it.first().uri}" == key }
+            if (rowIndex >= 0) {
+                val nextColumns = if (next) gridColumns else 1
+                // Anchor the currently visible episode, not the old row number.
+                val target = oldIndex - rowIndex + episodeAnchorRow(rowIndex, columns, nextColumns)
+                listState.requestScrollToItem(target, listState.firstVisibleItemScrollOffset)
+            }
+            grid = next
+            onGridPreference(next)
+        }
         val heroHeight = minOf(maxWidth * .58f, maxHeight * .52f, 450.dp).coerceAtLeast(168.dp)
         Column(Modifier.fillMaxSize()) {
             Surface(color = colors.surface) {
@@ -158,6 +219,7 @@ internal fun ComposeCinemaDetails(
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
                 LazyColumn(
                     Modifier.widthIn(max = 900.dp).fillMaxSize(),
+                    state = listState,
                     contentPadding = PaddingValues(bottom = 40.dp),
                 ) {
                     item("hero") {
@@ -217,8 +279,17 @@ internal fun ComposeCinemaDetails(
                                     val genres = metadata?.genres.orEmpty().filter(String::isNotBlank)
                                     if (genres.isNotEmpty()) DetailNote(genres.joinToString("  ·  "))
                                 }
+                                if (!isSeries) {
+                                    WatchedCheck(isWatched(film), title, { onWatched(listOf(film), !isWatched(film)) })
+                                }
                             }
-                            if (!isSeries && isWatched(film)) DetailNote("Watched")
+                            if (isSeries && episodes.isNotEmpty()) {
+                                OutlinedButton(onClick = { watchScope = title to episodes },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(12.dp)) {
+                                    Text("Series watched status")
+                                }
+                            }
                             if (position > 0) {
                                 DetailProgress(position, duration)
                                 DetailNote(if (duration > position) "${detailTime(duration - position)} remaining"
@@ -290,14 +361,40 @@ internal fun ComposeCinemaDetails(
                     if (seasons.isNotEmpty()) {
                         item("episodes") {
                             DetailSection("Episodes") {
-                                DetailSeasonTabs(seasons.map { it.key }, activeSeason) { selectedSeason = it }
-                                DetailNote("${orderedEpisodes.size} local ${if (orderedEpisodes.size == 1) "episode" else "episodes"}")
-                                seasonMetadata?.let { SeasonMetadata(it) }
+                                EpisodeControls(selectedSeasonNumber, sheetOpen, grid,
+                                    open = { sheetOpen = true }, onGrid = ::setGrid)
+                                Column(Modifier.graphicsLayer {
+                                    alpha = opacity.value
+                                    translationY = offset.value
+                                }) {
+                                    DetailNote("${orderedEpisodes.size} local ${if (orderedEpisodes.size == 1) "episode" else "episodes"} · ${orderedEpisodes.count(isWatched)} watched")
+                                    if (orderedEpisodes.isNotEmpty()) {
+                                        TextButton(onClick = { watchScope = seasonTitle(selectedSeasonNumber) to orderedEpisodes },
+                                            modifier = Modifier.heightIn(min = 48.dp)) {
+                                            Text("Season watched status")
+                                        }
+                                    }
+                                    seasonMetadata?.let { SeasonMetadata(it) }
+                                }
                             }
                         }
-                        items(orderedEpisodes, key = { "episode:${it.uri}" }) { episode ->
-                            Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                                DetailEpisodeRow(episode, artwork, tmdb, savedKey, resumeAt, durationOf, isWatched, onEpisode, onPlay)
+                        items(rows, key = { "episode:${it.first().uri}" }) { row ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = if (grid) 4.dp else 0.dp)
+                                    .graphicsLayer {
+                                        alpha = opacity.value
+                                        translationY = offset.value
+                                    },
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                row.forEach { episode ->
+                                    key(episode.uri) {
+                                        DetailEpisodeItem(episode, artwork, tmdb, savedKey, resumeAt, durationOf,
+                                            isWatched, onEpisode, onPlay, onWatched, grid, Modifier.weight(1f))
+                                    }
+                                }
+                                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }
@@ -403,33 +500,6 @@ private fun DetailsArtwork(film: Film, artwork: VideoArtwork, remote: Bitmap?, m
 }
 
 @Composable
-private fun DetailSeasonTabs(seasons: List<Int?>, activeIndex: Int, onSelect: (Int) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    if (seasons.size > 1) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(seasons.size) { index ->
-                val season = seasons[index]
-                val active = index == activeIndex
-                TextButton(
-                    onClick = { onSelect(index) },
-                    modifier = Modifier.heightIn(min = 48.dp).semantics { selected = active },
-                    shape = RoundedCornerShape(8.dp),
-                ) {
-                    Text(
-                        season?.let { "Season $it" } ?: "Other episodes",
-                        color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                    )
-                }
-            }
-        }
-        HorizontalDivider(color = colors.outlineVariant)
-    } else {
-        DetailNote(seasons.firstOrNull()?.let { "Season $it" } ?: "Other episodes")
-    }
-}
-
-@Composable
 private fun SeasonMetadata(metadata: TmdbClient.Metadata) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
         metadata.poster?.let { poster ->
@@ -527,7 +597,7 @@ private fun TmdbMatchDialog(film: Film, key: String, tmdb: TmdbClient, canReset:
 }
 
 @Composable
-private fun DetailEpisodeRow(
+private fun DetailEpisodeItem(
     episode: Film,
     artwork: VideoArtwork,
     tmdb: TmdbClient,
@@ -537,51 +607,77 @@ private fun DetailEpisodeRow(
     isWatched: (Film) -> Boolean,
     onEpisode: (Film) -> Unit,
     onPlay: (Film) -> Unit,
+    onWatched: (List<Film>, Boolean) -> Unit,
+    grid: Boolean,
+    modifier: Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val info = episode.episodeInfo
     val position = resumeAt(episode).coerceAtLeast(0L)
     val duration = durationOf(episode).coerceAtLeast(0L)
     val metadata = rememberCinemaMetadata(episode, tmdb, savedKey)
-    val episodeTitle = metadata?.title?.takeIf(String::isNotBlank) ?: info?.episodeTitle ?: episode.title
+    val watched = isWatched(episode)
+    val episodeTitle = metadata?.title?.takeIf(String::isNotBlank)
+        ?: info?.episodeTitle?.takeIf(String::isNotBlank)
+        ?: info?.let { "Episode ${it.number}" } ?: episode.title
+    val numberedTitle = info?.let { "Episode ${it.number}" }
     val facts = listOfNotNull(
-        info?.let { "Episode ${it.number}" },
+        numberedTitle?.takeUnless { it.equals(episodeTitle, ignoreCase = true) },
         duration.takeIf { it > 0 }?.let(::detailTime) ?: metadata?.runtimeMinutes?.let { "$it min" },
         metadata?.rating?.let(TmdbQuery::scoreLabel),
-        if (isWatched(episode)) "Watched" else position.takeIf { it > 0 }?.let { "Resume at ${detailTime(it)}" }
+        position.takeIf { it > 0 && !watched }?.let { "Resume at ${detailTime(it)}" }
     )
-    Column {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(8.dp))
-                    .clickable(role = Role.Button, onClick = { onEpisode(episode) })
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                DetailsArtwork(
-                    episode, artwork, metadata?.backdrop, Modifier.width(72.dp).aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(6.dp)),
-                )
-                Column(Modifier.weight(1f)) {
-                    Text(episodeTitle, style = MaterialTheme.typography.titleSmall,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis, color = colors.onSurface)
-                    if (facts.isNotEmpty()) Text(facts.joinToString("  ·  "),
-                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    if (position > 0 && duration > 0) {
-                        Spacer(Modifier.height(4.dp))
-                        DetailProgress(position, duration)
+    val toggle: () -> Unit = { onWatched(listOf(episode), !watched) }
+    val playLabel = "${if (position > 0) "Resume" else "Play"} ${numberedTitle ?: episodeTitle}"
+    val text: @Composable (Modifier) -> Unit = { textModifier ->
+        Column(textModifier) {
+            Text(episodeTitle, style = MaterialTheme.typography.titleSmall,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, color = colors.onSurface)
+            if (facts.isNotEmpty()) Text(facts.joinToString("  ·  "),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+    }
+    if (grid) {
+        Surface(modifier, color = colors.surface, shape = RoundedCornerShape(12.dp)) {
+            Column {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                    DetailsArtwork(episode, artwork, metadata?.backdrop, Modifier.fillMaxSize()
+                        .clickable(role = Role.Button, onClickLabel = "Open $episodeTitle") { onEpisode(episode) })
+                    WatchedCheck(watched, numberedTitle ?: episodeTitle, toggle, Modifier.align(Alignment.TopEnd), overArtwork = true)
+                }
+                if (position > 0 && duration > 0 && !watched) DetailProgress(position, duration)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    text(Modifier.weight(1f).heightIn(min = 48.dp)
+                        .clickable(role = Role.Button, onClickLabel = "Open $episodeTitle") { onEpisode(episode) }
+                        .padding(start = 8.dp, top = 6.dp, bottom = 6.dp))
+                    IconButton(onClick = { onPlay(episode) }, modifier = Modifier.size(48.dp)) {
+                        Icon(painterResource(R.drawable.cinema_play), contentDescription = playLabel)
                     }
                 }
             }
-            IconButton(onClick = { onPlay(episode) }, modifier = Modifier.size(48.dp)) {
-                Icon(
-                    painterResource(R.drawable.cinema_play),
-                    contentDescription = "${if (position > 0) "Resume" else "Play"} $episodeTitle",
-                )
-            }
         }
-        HorizontalDivider(color = colors.outlineVariant)
+    } else {
+        Column(modifier) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button, onClick = { onEpisode(episode) })
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DetailsArtwork(episode, artwork, metadata?.backdrop,
+                        Modifier.width(72.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)))
+                    text(Modifier.weight(1f))
+                }
+                IconButton(onClick = { onPlay(episode) }, modifier = Modifier.size(48.dp)) {
+                    Icon(painterResource(R.drawable.cinema_play), contentDescription = playLabel)
+                }
+                WatchedCheck(watched, numberedTitle ?: episodeTitle, toggle)
+            }
+            if (position > 0 && duration > 0 && !watched) DetailProgress(position, duration)
+            HorizontalDivider(color = colors.outlineVariant)
+        }
     }
 }
 

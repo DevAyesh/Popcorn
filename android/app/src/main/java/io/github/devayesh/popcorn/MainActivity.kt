@@ -52,6 +52,8 @@ class MainActivity : ComponentActivity() {
     private var resumeAfterRotation = false
     private var cancelTitleLookup: (() -> Unit)? = null
     private val mediaPreferences by lazy { PlaybackPreferences(preferences) }
+    private val watchHistory by lazy { WatchHistory(preferences) }
+    private var playingWatchRevision = 0L
     private lateinit var root: LinearLayout
     private lateinit var themeWipe: ThemeWipeController
     private var activeAppearance = "system"
@@ -61,6 +63,8 @@ class MainActivity : ComponentActivity() {
     private val tmdb by lazy {
         TmdbClient(java.io.File(cacheDir, "tmdb-catalog"), java.io.File(filesDir, "tmdb-manual-matches.json"))
     }
+    private var onboardingStep: OnboardingStep? = null
+    private var onboardingScanGeneration: Int? = null
     private var expanded = false
     private lateinit var cinemaPlayer: CinemaPlayer
 
@@ -77,6 +81,7 @@ class MainActivity : ComponentActivity() {
             if (previous != null && previous != uri) runCatching {
                 contentResolver.releasePersistableUriPermission(previous, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            if (onboardingStep == OnboardingStep.Folder) onboardingScanGeneration = scanGeneration + 1
             refresh(force = true)
         }
     }
@@ -113,6 +118,39 @@ class MainActivity : ComponentActivity() {
     }
     private var temporarySubtitle: Pair<String, Pair<Uri, String>>? = null
 
+    private fun restoreOnboarding(): OnboardingStep? {
+        val stored = preferences.getString("onboarding_step_v1", null)
+        val existingPreferences = preferences.all.keys.any {
+            it == "folder" || it == "theme" || it == "tmdb_key" ||
+                it.startsWith("resume:") || it.startsWith("watched:")
+        }
+        @Suppress("DEPRECATION")
+        val previousInstall = runCatching { packageManager.getPackageInfo(packageName, 0) }
+            .getOrNull()?.let { it.firstInstallTime < it.lastUpdateTime } ?: false
+        return when (resolveOnboardingEntry(stored, existingPreferences, previousInstall)) {
+            OnboardingEntry.Completed -> {
+                if (stored != "done") preferences.edit().putString("onboarding_step_v1", "done").apply()
+                null
+            }
+            OnboardingEntry.Welcome -> OnboardingStep.Welcome
+            OnboardingEntry.Folder -> OnboardingStep.Folder
+            OnboardingEntry.Tmdb -> OnboardingStep.Tmdb
+        }
+    }
+
+    private fun showOnboarding(step: OnboardingStep?) {
+        onboardingStep = step
+        onboardingScanGeneration = null
+        val stored = when (step) {
+            OnboardingStep.Welcome -> "welcome"
+            OnboardingStep.Folder -> "folder"
+            OnboardingStep.Tmdb -> "tmdb"
+            null -> "done"
+        }
+        preferences.edit().putString("onboarding_step_v1", stored).apply()
+        library.setOnboarding(step)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val appearance = preferences.getString("theme", "system").orEmpty()
         val systemLight = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
@@ -128,6 +166,10 @@ class MainActivity : ComponentActivity() {
         configureCinemaLaunch(this, light, preference = appearance, fresh = savedInstanceState == null,
             signatureHandoff = firstHome)
         super.onCreate(savedInstanceState)
+        onboardingStep = restoreOnboarding()
+        if (onboardingStep == OnboardingStep.Folder && preferences.contains("folder")) {
+            onboardingScanGeneration = scanGeneration + 1
+        }
         val ui = PopcornUi(this, palette)
         val cinema = PopcornUi(this, PopcornTokens.dark)
         root = ui.column().apply { setBackgroundColor(palette.velvet) }
@@ -144,6 +186,8 @@ class MainActivity : ComponentActivity() {
             appearance = appearance,
             launchBrand = firstHome && page == LibraryPage.HOME,
             choose = { picker.launch(null) },
+            initialOnboardingStep = onboardingStep,
+            onOnboardingStep = ::showOnboarding,
             refresh = { refresh() },
             setAppearance = { next, origin ->
                 if (next != activeAppearance) {
@@ -176,7 +220,13 @@ class MainActivity : ComponentActivity() {
             },
             resumeAt = { preferences.getLong("resume:${it.uri}", 0L) },
             durationOf = { preferences.getLong("duration:${it.uri}", 0L) },
-            isWatched = { preferences.getBoolean("watched:${it.uri}", false) },
+            isWatched = watchHistory::isWatched,
+            setWatched = { films, value ->
+                watchHistory.setWatched(films, value)
+                library.updateResume()
+            },
+            episodeGrid = { watchHistory.gridEpisodes },
+            setEpisodeGrid = { watchHistory.gridEpisodes = it },
             artwork = videoArtwork,
             tmdb = tmdb,
             savedKey = { preferences.getString("tmdb_key", null) },
@@ -224,6 +274,7 @@ class MainActivity : ComponentActivity() {
             val savedUri = Uri.parse(uri)
             selected = libraryModel.ui.value.films.firstOrNull { it.uri == savedUri }
                 ?: Film(savedUri, savedInstanceState.getString("title").orEmpty(), location = restoreMediaLocation(savedInstanceState))
+            playingWatchRevision = selected?.let(watchHistory::revision) ?: 0L
             initialBrightness = window.attributes.screenBrightness
             playerOrientation = savedInstanceState.getInt("playerOrientation", mediaPreferences.orientation)
             resumeAfterRotation = savedInstanceState.getBoolean("playerAutoplay", false)
@@ -272,6 +323,12 @@ class MainActivity : ComponentActivity() {
                         else -> "${films.size} videos · Stored on your device"
                     }
                     library.update(films, message, folderName = folderName)
+                    if (onboardingScanGeneration == generation) {
+                        onboardingScanGeneration = null
+                        if (films.isNotEmpty() && onboardingStep == OnboardingStep.Folder) {
+                            showOnboarding(OnboardingStep.Tmdb)
+                        }
+                    }
                     selected?.let { current ->
                         films.firstOrNull { it.uri == current.uri }?.let { canonical ->
                             if (current.identity != canonical.identity) {
@@ -281,6 +338,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }.onFailure {
+                    if (onboardingScanGeneration == generation) onboardingScanGeneration = null
                     library.update(emptyList(), "Could not scan this folder. Choose it again to restore access.", folderName = folderName, preserve = true)
                 }
             }
@@ -345,6 +403,7 @@ class MainActivity : ComponentActivity() {
         }
         if (existing != null) savePlayback(existing)
         selected = film
+        playingWatchRevision = watchHistory.revision(film)
         showVideo()
         if (existing != null) {
             existing.setMediaItem(playableItem(film), preferences.getLong("resume:${film.uri}", 0L))
@@ -519,12 +578,8 @@ class MainActivity : ComponentActivity() {
     private fun savePlayback(current: Player) {
         val film = selected ?: return
         if (current.playerError != null || current.playbackState == Player.STATE_IDLE) return
-        val position = if (current.playbackState == Player.STATE_ENDED) 0L else current.currentPosition
-        val edit = preferences.edit().putLong("resume:${film.uri}", position)
-        if (current.duration > 0) edit.putLong("duration:${film.uri}", current.duration)
-        if (current.playbackState == Player.STATE_ENDED) edit.putBoolean("watched:${film.uri}", true)
-        else if (position > 0) edit.putBoolean("watched:${film.uri}", false)
-        edit.apply()
+        watchHistory.savePlayback(film, current.currentPosition, current.duration,
+            current.playbackState == Player.STATE_ENDED, playingWatchRevision)
     }
 
     private fun releaseVideo() {

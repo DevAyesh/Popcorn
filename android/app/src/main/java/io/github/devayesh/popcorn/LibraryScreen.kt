@@ -85,11 +85,16 @@ internal class LibraryScreen(
     appearance: String,
     launchBrand: Boolean,
     private val choose: () -> Unit,
+    initialOnboardingStep: OnboardingStep? = null,
+    private val onOnboardingStep: (OnboardingStep?) -> Unit = {},
     private val refresh: () -> Unit,
     private val setAppearance: (String, PointF?) -> Unit,
     private val resumeAt: (Film) -> Long,
     private val durationOf: (Film) -> Long,
     private val isWatched: (Film) -> Boolean,
+    private val setWatched: (List<Film>, Boolean) -> Unit,
+    private val episodeGrid: () -> Boolean,
+    private val setEpisodeGrid: (Boolean) -> Unit,
     private val play: (Film) -> Unit,
     private val artwork: VideoArtwork,
     private val tmdb: TmdbClient,
@@ -97,10 +102,14 @@ internal class LibraryScreen(
     private val saveKey: (String?) -> Unit,
     private val playbackPreferences: PlaybackPreferences? = null,
 ) {
-    private data class Detail(val film: Film, val series: String?, val episodes: List<Film>)
+    private data class Detail(val film: Film, val series: String?, val episodes: List<Film>) {
+        val stateKey: String = if (series != null) "series:${film.localGroupKey ?: film.uri}" else "item:${film.uri}"
+    }
     private var darkTheme by mutableStateOf(dark)
     private var themePreference by mutableStateOf(appearance)
     private var brandInFlight by mutableStateOf(launchBrand)
+    private var onboardingStep by mutableStateOf(initialOnboardingStep)
+    fun setOnboarding(step: OnboardingStep?) { onboardingStep = step }
     private val searchHistory = CinemaSearchHistory(context.getSharedPreferences("popcorn_search", MODE_PRIVATE))
     private var recentSearches by mutableStateOf(searchHistory.read())
     private var searchOrigin by mutableStateOf<Offset?>(null)
@@ -141,6 +150,8 @@ internal class LibraryScreen(
 
     fun back(): Boolean {
         if (brandInFlight) { brandInFlight = false; return true }
+        if (onboardingStep == OnboardingStep.Folder) { onOnboardingStep(OnboardingStep.Welcome); return true }
+        if (onboardingStep == OnboardingStep.Tmdb) { onOnboardingStep(null); return true }
         if (details.isNotEmpty()) { details = details.dropLast(1); return true }
         if (model.ui.value.search) { closeSearch(); return true }
         if (page != LibraryPage.HOME) { changePage(LibraryPage.HOME); return true }
@@ -163,7 +174,8 @@ internal class LibraryScreen(
     }
     private fun changePage(page: LibraryPage) = model.transform { it.copy(page = page, search = false, query = "") }
     private fun openDetail(film: Film, series: String? = null, episodes: List<Film> = emptyList()) {
-        details = details + Detail(film, series, episodes)
+        val next = Detail(film, series, episodes)
+        if (details.lastOrNull()?.stateKey != next.stateKey) details = details + next
     }
 
     @Composable
@@ -182,6 +194,13 @@ internal class LibraryScreen(
         }
         val scope = rememberCoroutineScope()
         val destinationState = rememberSaveableStateHolder()
+        val detailsState = rememberSaveableStateHolder()
+        val activeDetailsKeys = details.map(Detail::stateKey).toSet()
+        var retainedDetailsKeys by remember { mutableStateOf(emptySet<String>()) }
+        LaunchedEffect(activeDetailsKeys) {
+            (retainedDetailsKeys - activeDetailsKeys).forEach(detailsState::removeState)
+            retainedDetailsKeys = activeDetailsKeys
+        }
         val onDestination: (LibraryPage) -> Unit = { next ->
             if (state.page == next && !state.search) scope.launch {
                 when (next) {
@@ -199,12 +218,30 @@ internal class LibraryScreen(
         val colors = MaterialTheme.colorScheme
         Surface(modifier = Modifier.fillMaxSize(), color = colors.background) {
             Box(Modifier.fillMaxSize()) {
-                AnimatedContent(targetState = details.lastOrNull(), label = "Media details",
+                val onboarding = onboardingStep
+                if (onboarding != null) {
+                    Box(Modifier.fillMaxSize().then(if (brandInFlight) Modifier.semantics { hideFromAccessibility() } else Modifier)) {
+                        PopcornOnboarding(
+                            step = onboarding,
+                            scanning = state.scanning,
+                            folderStatus = state.message.takeIf { it.isNotBlank() },
+                            onStart = { onOnboardingStep(OnboardingStep.Folder) },
+                            onExplore = { onOnboardingStep(null) },
+                            onChooseFolder = choose,
+                            onSkipFolder = { onOnboardingStep(OnboardingStep.Tmdb) },
+                            onTmdb = { changePage(LibraryPage.SETTINGS); onOnboardingStep(null) },
+                            onFinish = { onOnboardingStep(null) }
+                        )
+                    }
+                } else AnimatedContent(targetState = details.lastOrNull(), label = "Media details",
                     transitionSpec = { fadeIn(tween(210)) togetherWith fadeOut(tween(130)) }) { detail ->
                     if (detail != null) {
-                        ComposeCinemaDetails(detail.film, artwork, tmdb, key, resume, duration, watched,
-                            onPlay = play, onBack = { back() }, seriesTitle = detail.series,
-                            episodes = detail.episodes, onEpisode = { openDetail(it) })
+                        detailsState.SaveableStateProvider(detail.stateKey) {
+                            ComposeCinemaDetails(detail.film, artwork, tmdb, key, resume, duration, watched,
+                                onPlay = play, onBack = { back() }, seriesTitle = detail.series,
+                                episodes = detail.episodes, onEpisode = { openDetail(it) },
+                                onWatched = setWatched, gridPreference = episodeGrid, onGridPreference = setEpisodeGrid)
+                        }
                     } else Box(Modifier.fillMaxSize()) {
                         Row(Modifier.fillMaxSize().then(
                             if (state.search) Modifier.semantics { hideFromAccessibility() } else Modifier
@@ -240,7 +277,7 @@ internal class LibraryScreen(
                                                     else -> LibraryRefresh(state.folder != null, state.scanning, refresh) {
                                                         if (route == LibraryPage.HOME) CinemaHome(state.films, state.scanning, state.message,
                                                             artwork, tmdb, key, resume, duration, watched, choose, play,
-                                                            onDetails = { openDetail(it) }, state = home)
+                                                            onDetails = { openDetail(it) }, onSeriesDetails = ::openDetail, state = home)
                                                         else Column(Modifier.fillMaxSize()) {
                                                             if (state.message.startsWith("Could not")) {
                                                                 Text(state.message, Modifier.padding(horizontal = 18.dp, vertical = 7.dp),
@@ -285,7 +322,10 @@ internal class LibraryScreen(
                         }
                     }
                 }
-                if (brandInFlight) PopcornLaunchMotion(brandBounds, { brandInFlight = false }, Modifier.matchParentSize())
+                if (brandInFlight) PopcornLaunchMotion(
+                    brandBounds.takeIf { onboarding == null }, { brandInFlight = false }, Modifier.matchParentSize(),
+                    landInHeader = onboarding == null,
+                )
             }
         }
     }

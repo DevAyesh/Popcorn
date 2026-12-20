@@ -4,6 +4,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.10"
 }
 
+val privateOnboardingAssets = providers.gradleProperty("popcornPrivateAssets").orNull
+if (privateOnboardingAssets != null) {
+    check(System.getenv("CI").isNullOrBlank() && System.getenv("GITHUB_ACTIONS").isNullOrBlank()) {
+        "The private onboarding artwork overlay must never be enabled in CI."
+    }
+}
+
 android {
     namespace = "io.github.devayesh.popcorn"
     compileSdk = 35
@@ -14,6 +21,14 @@ android {
         targetSdk = 35
         versionCode = 12
         versionName = "3.1.0-android-preview"
+    }
+    // Opt-in local preview only. The clean/default APK and every release remain clear of private art.
+    privateOnboardingAssets?.let { path ->
+        val overlay = file(path)
+        require(overlay.isDirectory && overlay.resolve("artwork.json").isFile) {
+            "popcornPrivateAssets must point to a validated local assets directory."
+        }
+        sourceSets.getByName("debug").assets.srcDir(overlay)
     }
     buildFeatures { compose = true }
     compileOptions {
