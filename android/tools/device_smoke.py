@@ -1492,12 +1492,29 @@ def tab_swipe_pass():
               str(int(width * end)), str(int(height * y)), "380")
 
     def active(tab):
-        for _ in range(3):
-            node = must(tab)
-            if node.get("selected") == "true":
+        # Compose's dock renders selection, but UIAutomator does not expose
+        # selected=true on the selected Role.Tab in this emulator snapshot.
+        # Check unique destination content instead of the shared dock node.
+        marker = {
+            "Home tab": "Continue watching",
+            "Movies tab": "Movies",
+            "TV Shows tab": "TV Shows",
+            "Settings tab": "Appearance",
+        }[tab]
+        # Let the old route disappear before assertions for non-navigation.
+        time.sleep(.6)
+        deadline = time.monotonic() + 16
+        tree = None
+        while time.monotonic() < deadline:
+            try:
+                tree = state()
+            except (subprocess.SubprocessError, ET.ParseError):
+                continue
+            if any(marker in labels(node) and bounds(node)[3] < height * .88 for node in tree.iter("node")):
                 return
-            time.sleep(.35)
-        raise RuntimeError(f"Swipe did not select {tab}")
+        if tree is not None:
+            (OUT / "last-view.xml").write_bytes(ET.tostring(tree, encoding="utf-8"))
+        raise RuntimeError(f"Expected {marker!r} in the destination after input")
 
     click("Movies tab")
     active("Movies tab")
@@ -1669,6 +1686,7 @@ def main():
         after_start(args.apk, old)
         capture_theme_and_browse()
         if args.android_refinement:
+            motion_clip("refinement-tab-swipe", 95, tab_swipe_pass)
             motion_clip("refinement-search-lens", 105, lambda: search_pass(True))
         else:
             search_pass()
@@ -1678,7 +1696,6 @@ def main():
         if args.signature_motion:
             signature_motion_pass()
         if args.android_refinement:
-            motion_clip("refinement-tab-swipe", 95, tab_swipe_pass)
             dock_press_capture_pass()
         recovery_pass()
         display_pass()
