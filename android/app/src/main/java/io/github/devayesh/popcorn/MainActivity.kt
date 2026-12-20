@@ -57,7 +57,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var palette: Palette
     private var lightMode = false
     private val videoArtwork by lazy { VideoArtwork(this) }
-    private val tmdb by lazy { TmdbClient(java.io.File(cacheDir, "tmdb-catalog")) }
+    private val tmdb by lazy {
+        TmdbClient(java.io.File(cacheDir, "tmdb-catalog"), java.io.File(filesDir, "tmdb-manual-matches.json"))
+    }
     private var expanded = false
     private lateinit var cinemaPlayer: CinemaPlayer
 
