@@ -14,11 +14,11 @@ class LibrarySearchIndexTest {
         ))
         val name = "Episode 02 - The Storm.mkv"
         val text = LibrarySearchText(name, MediaResolver.resolve(name, location))
-        listOf("s01E02", "S1E2", "1x2", "Arcane Season 1", "arcane__storm", "episode-02",
+        listOf("s01E02", "S1E2", "1x2", "Arcane Season 1", "arcane__storm", "episode-02", "Season 1 Episode 2",
             "  The Storm  ", ".mkv").forEach { term ->
             assertTrue("Expected match for $term", text.matches(LibrarySearchQuery(term)))
         }
-        listOf("s01e03", "Season 2", "imaginary", "opaque").forEach { term ->
+        listOf("s01e03", "Season 2", "Episode 1", "Season 2 Episode 2", "imaginary", "opaque").forEach { term ->
             assertFalse("Unexpected match for $term", text.matches(LibrarySearchQuery(term)))
         }
     }

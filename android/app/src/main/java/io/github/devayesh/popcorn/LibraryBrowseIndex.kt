@@ -27,13 +27,19 @@ internal class LibrarySearchQuery(raw: String) {
     val tokens = if (term.isEmpty()) emptyList()
         else term.lowercase(Locale.ROOT).split(separators).filter(String::isNotEmpty)
 
+    val season = seasonQuery.find(term)?.groupValues?.get(1)?.toIntOrNull()
+    val episode = episodeQuery.find(term)?.groupValues?.get(1)?.toIntOrNull()
+
     private companion object {
+        val seasonQuery = Regex("""(?i)\bseason[\s._-]+(\d{1,2})\b""")
+        val episodeQuery = Regex("""(?i)\bepisode[\s._-]+(\d{1,3})\b""")
         val separators = Regex("""[\s._-]+""")
     }
 }
 
 /** Build the potentially expensive text once per library revision, not per row per keystroke. */
 internal class LibrarySearchText(name: String, id: MediaIdentity) {
+    private val episodeIdentity = id.takeIf { it.isEpisode }
     private val labels = listOfNotNull(
         name, id.displayTitle, id.seriesTitle, id.episodeTitle,
         id.season?.let { "Season $it" }, id.episodeNumber?.let { "Episode $it" },
@@ -46,6 +52,12 @@ internal class LibrarySearchText(name: String, id: MediaIdentity) {
 
     fun matches(query: LibrarySearchQuery): Boolean {
         if (query.term.isEmpty()) return true
+        // Natural season/episode numbers must refer to their own fields, not
+        // to a coincidental number in a filename or compact alias.
+        if (episodeIdentity != null && (
+                query.season?.let { it != episodeIdentity.season } == true ||
+                    query.episode?.let { it != episodeIdentity.episodeNumber } == true
+                )) return false
         // Keep whole-label Unicode case-insensitive matching, including punctuation.
         if (labels.any { it.contains(query.term, ignoreCase = true) }) return true
         return query.tokens.isNotEmpty() && query.tokens.all { it in normalized }
