@@ -39,6 +39,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -94,6 +98,8 @@ internal fun ComposeCinemaDetails(
     episodes: List<Film> = emptyList(),
     onEpisode: (Film) -> Unit = {},
     onWatched: (List<Film>, Boolean) -> Unit,
+    onSeriesWatched: (List<Film>, Boolean) -> WatchHistoryPolicy.BulkUndo?,
+    onUndoSeriesWatched: (WatchHistoryPolicy.BulkUndo) -> Unit,
     gridPreference: () -> Boolean,
     onGridPreference: (Boolean) -> Unit,
 ) {
@@ -120,8 +126,9 @@ internal fun ComposeCinemaDetails(
         ?: episodeInfo?.episodeTitle?.takeIf(String::isNotBlank) ?: film.title
     val type = if (isSeries) "Series" else if (film.episode) "Episode" else "Movie"
     var fileOpen by rememberSaveable(film.uri.toString()) { mutableStateOf(false) }
-    val seasons = remember(episodes) {
-        episodes.groupBy { it.identity.season }
+    val localEpisodes = remember(episodes) { episodes.distinctBy { it.uri } }
+    val seasons = remember(localEpisodes) {
+        localEpisodes.groupBy { it.identity.season }
             .entries.sortedBy { seasonSortKey(it.key) }
     }
     val listState = rememberLazyListState()
@@ -136,6 +143,23 @@ internal fun ComposeCinemaDetails(
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
     var grid by remember { mutableStateOf(gridPreference()) }
     var watchScope by remember { mutableStateOf<Pair<String, List<Film>>?>(null) }
+    var confirmSeriesUnwatch by remember { mutableStateOf(false) }
+    var pendingSeriesUndo by remember { mutableStateOf<WatchHistoryPolicy.BulkUndo?>(null) }
+    val seriesSnackbar = remember { SnackbarHostState() }
+    val seriesWatchedCount = remember(localEpisodes, isWatched) {
+        if (isSeries) localEpisodes.count(isWatched) else 0
+    }
+    LaunchedEffect(pendingSeriesUndo) {
+        val undo = pendingSeriesUndo ?: return@LaunchedEffect
+        val result = seriesSnackbar.showSnackbar(
+            message = if (undo.requestedWatched) "Series marked watched" else "Series marked unwatched",
+            actionLabel = "Undo",
+            withDismissAction = true,
+            duration = SnackbarDuration.Indefinite,
+        )
+        if (result == SnackbarResult.ActionPerformed) onUndoSeriesWatched(undo)
+        pendingSeriesUndo = null
+    }
     val opacity = remember { Animatable(1f) }
     val offset = remember { Animatable(0f) }
     val distance = with(LocalDensity.current) { 8.dp.toPx() }
@@ -176,6 +200,22 @@ internal fun ComposeCinemaDetails(
             onWatched(files, watched)
             watchScope = null
         }
+    }
+    if (confirmSeriesUnwatch) {
+        AlertDialog(
+            onDismissRequest = { confirmSeriesUnwatch = false },
+            title = { Text("Mark series unwatched?") },
+            text = {
+                Text("Mark all ${localEpisodes.size} local episodes in this series unwatched, across ${seasons.size} ${if (seasons.size == 1) "season" else "seasons"}. Playback positions are kept.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmSeriesUnwatch = false
+                    pendingSeriesUndo = onSeriesWatched(localEpisodes, false)
+                }) { Text("Mark unwatched") }
+            },
+            dismissButton = { TextButton(onClick = { confirmSeriesUnwatch = false }) { Text("Cancel") } },
+        )
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
@@ -278,12 +318,7 @@ internal fun ComposeCinemaDetails(
                                     val genres = metadata?.genres.orEmpty().filter(String::isNotBlank)
                                     if (genres.isNotEmpty()) DetailNote(genres.joinToString("  ·  "))
                                 }
-                                if (isSeries && episodes.isNotEmpty()) {
-                                    val allWatched = remember(episodes, isWatched) { episodes.all(isWatched) }
-                                    WatchedCheck(allWatched, "series", {
-                                        onWatched(episodes, !allWatched)
-                                    })
-                                } else if (!isSeries) {
+                                if (!isSeries) {
                                     WatchedCheck(isWatched(film), title, { onWatched(listOf(film), !isWatched(film)) })
                                 }
                             }
@@ -291,6 +326,13 @@ internal fun ComposeCinemaDetails(
                                 DetailProgress(position, duration)
                                 DetailNote(if (duration > position) "${detailTime(duration - position)} remaining"
                                     else "Resume at ${detailTime(position)}")
+                            }
+                            if (isSeries && localEpisodes.isNotEmpty()) {
+                                SeriesWatchProgress(
+                                    watched = seriesWatchedCount, total = localEpisodes.size, seasons = seasons.size,
+                                    onMarkAll = { pendingSeriesUndo = onSeriesWatched(localEpisodes, true) },
+                                    onConfirmUnwatch = { confirmSeriesUnwatch = true },
+                                )
                             }
                             Button(
                                 onClick = { onPlay(film) },
@@ -365,13 +407,10 @@ internal fun ComposeCinemaDetails(
                                     translationY = offset.value
                                 }) {
                                     val watchedCount = remember(orderedEpisodes, isWatched) { orderedEpisodes.count(isWatched) }
-                                    DetailNote("${orderedEpisodes.size} local ${if (orderedEpisodes.size == 1) "episode" else "episodes"} · $watchedCount watched")
-                                    if (orderedEpisodes.isNotEmpty()) {
-                                        TextButton(onClick = { watchScope = seasonTitle(selectedSeasonNumber) to orderedEpisodes },
-                                            modifier = Modifier.heightIn(min = 48.dp)) {
-                                            Text("Season watched status")
-                                        }
-                                    }
+                                    EpisodeSeasonSummary(
+                                        total = orderedEpisodes.size, watched = watchedCount,
+                                        onManage = { watchScope = seasonTitle(selectedSeasonNumber) to orderedEpisodes },
+                                    )
                                     seasonMetadata?.let { SeasonMetadata(it) }
                                 }
                             }
@@ -446,6 +485,7 @@ internal fun ComposeCinemaDetails(
                 }
             }
         }
+        SnackbarHost(seriesSnackbar, Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp))
     }
 }
 

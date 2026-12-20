@@ -23,6 +23,33 @@ internal class WatchHistory(private val preferences: SharedPreferences) {
         edit.apply()
     }
 
+    private fun entry(id: String) = WatchHistoryPolicy.WatchedEntry(
+        id, preferences.getBoolean("watched:$id", false), preferences.getLong("watch:revision:$id", 0L),
+    )
+
+    /** A series action changes only watched flags and revisions; resume positions are untouched. */
+    fun setSeriesWatched(ids: Sequence<String>, value: Boolean): WatchHistoryPolicy.BulkUndo? {
+        val token = WatchHistoryPolicy.bulkChange(ids.distinct().map(::entry).asIterable(), value) ?: return null
+        val edit = preferences.edit()
+        token.previous.forEach {
+            edit.putBoolean("watched:${it.id}", value).putLong("watch:revision:${it.id}", it.revision + 1)
+        }
+        edit.apply()
+        return token
+    }
+
+    fun undoSeriesWatched(token: WatchHistoryPolicy.BulkUndo) {
+        val edit = preferences.edit()
+        for (previous in token.previous) {
+            val current = entry(previous.id)
+            // A later explicit watch decision takes precedence over stale Undo.
+            if (!WatchHistoryPolicy.stillOwnsChange(previous, current, token.requestedWatched)) continue
+            edit.putBoolean("watched:${previous.id}", previous.watched)
+                .putLong("watch:revision:${previous.id}", current.revision + 1)
+        }
+        edit.apply()
+    }
+
     fun savePlayback(film: Film, position: Long, duration: Long, ended: Boolean, playbackRevision: Long) {
         val result = WatchHistoryPolicy.applyPlayback(
             isWatched(film), position, duration, ended, revision(film), playbackRevision,

@@ -93,6 +93,8 @@ internal class LibraryScreen(
     private val durationOf: (Film) -> Long,
     private val isWatched: (Film) -> Boolean,
     private val setWatched: (List<Film>, Boolean) -> Unit,
+    private val setSeriesWatched: (List<Film>, Boolean) -> WatchHistoryPolicy.BulkUndo?,
+    private val undoSeriesWatched: (WatchHistoryPolicy.BulkUndo) -> Unit,
     private val episodeGrid: () -> Boolean,
     private val setEpisodeGrid: (Boolean) -> Unit,
     private val play: (Film) -> Unit,
@@ -242,7 +244,8 @@ internal class LibraryScreen(
                             ComposeCinemaDetails(detail.film, artwork, tmdb, key, resume, duration, watched,
                                 onPlay = play, onBack = { back() }, seriesTitle = detail.series,
                                 episodes = detail.episodes, onEpisode = { openDetail(it) },
-                                onWatched = setWatched, gridPreference = episodeGrid, onGridPreference = setEpisodeGrid)
+                                onWatched = setWatched, onSeriesWatched = setSeriesWatched, onUndoSeriesWatched = undoSeriesWatched,
+                                gridPreference = episodeGrid, onGridPreference = setEpisodeGrid)
                         }
                     } else Box(Modifier.fillMaxSize()) {
                         Row(Modifier.fillMaxSize().then(

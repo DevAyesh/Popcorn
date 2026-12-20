@@ -229,6 +229,14 @@ class MainActivity : ComponentActivity() {
                 watchHistory.setWatched(films, value)
                 library.updateResume()
             },
+            setSeriesWatched = { films, value ->
+                watchHistory.setSeriesWatched(films.asSequence().map { it.uri.toString() }, value)
+                    ?.also { library.updateResume() }
+            },
+            undoSeriesWatched = { token ->
+                watchHistory.undoSeriesWatched(token)
+                library.updateResume()
+            },
             episodeGrid = { watchHistory.gridEpisodes },
             setEpisodeGrid = { watchHistory.gridEpisodes = it },
             artwork = videoArtwork,
