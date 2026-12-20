@@ -12,8 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Let the previous performance-only validation finish; newer previews supersede one another.
-  group: android-validation-${{ github.workflow }}-${{ github.ref }}
+  # Preserve in-flight evidence from the previous probe generation.
+  group: android-system-ui-validation-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -48,6 +48,7 @@ jobs:
           python3 -m unittest discover -s tools -p 'test_apk_size.py'
           python3 -m unittest discover -s tools -p 'perf_bench_test.py'
           python3 -m unittest discover -s tools -p 'test_player_overlay_qa.py'
+          python3 -m unittest discover -s tools -p 'test_device_navigation_qa.py'
           python3 -m unittest discover -s tools -p 'test_package_release.py'
       - name: Test, lint and build
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug

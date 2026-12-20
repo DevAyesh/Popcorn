@@ -180,15 +180,39 @@ def push_media(files, directory="PopcornQA"):
             shell("restorecon", "-R", physical)
 
 
+def document_grid_folder(tree, expected):
+    """Find a real navigable item, not a heading or a disabled tree grant."""
+    expected = {name.casefold() for name in expected}
+    for row in tree.iter("node"):
+        if not row.get("package", "").endswith(".documentsui"):
+            continue
+        if not row.get("resource-id", "").endswith(":id/item_root"):
+            continue
+        if row.get("clickable") != "true" or row.get("enabled") != "true":
+            continue
+        if any(n.get("text", "").casefold() in expected for n in row.iter("node")):
+            return row
+    return None
+
+
 def choose_media_folder(directory="PopcornQA", parent=None):
     n = scroll_find("Choose folder", "Change folder")
     tap(n)
     folder = find((directory,), seconds=5)
     if folder is None:
-        roots = find(("Show roots", "Open navigation drawer"), seconds=5)
-        if roots is not None:
-            tap(roots)
-        click("Downloads", "Download")
+        # DocumentsUI can start on internal storage with Download as a folder
+        # card, rather than in the navigation drawer's Downloads root.
+        try:
+            download = document_grid_folder(state(), ("Download", "Downloads"))
+        except (ET.ParseError, subprocess.SubprocessError):
+            download = None
+        if download is not None:
+            tap(download)
+        else:
+            roots = find(("Show roots", "Open navigation drawer"), seconds=5)
+            if roots is not None:
+                tap(roots)
+            click("Downloads", "Download")
         if parent is not None:
             click(parent)
         folder = must(directory)
@@ -655,7 +679,32 @@ def verify_play_pause(advance_min=1):
     return settled
 
 
+def fullscreen_education_action(tree):
+    system = [n for n in tree.iter("node") if n.get("package") == "android" and n.get("enabled") == "true"]
+    if not any("Viewing full screen" in labels(n) for n in system):
+        return None
+    return next((n for n in system if "Got it" in labels(n) and n.get("clickable") == "true"), None)
+
+
+def dismiss_fullscreen_education():
+    # The fresh emulator may show Android's first-use immersive tutorial.
+    # Accept only that exact system UI; app errors and ANRs remain failures.
+    end = time.monotonic() + 6
+    while time.monotonic() < end:
+        try:
+            tree = state()
+        except (ET.ParseError, subprocess.SubprocessError):
+            continue
+        action = fullscreen_education_action(tree)
+        if action is not None:
+            tap(action)
+            return
+        if first_match(tree, (VIDEO_SURFACE,)) is not None:
+            return
+
+
 def assert_fullscreen_video_bounds():
+    dismiss_fullscreen_education()
     width, height = dimensions()
     actual = bounds(must(VIDEO_SURFACE))
     left, top, right, bottom = actual
@@ -751,10 +800,7 @@ def player_pass(refinement=False):
         shot("after-player-options")
         key(4)
         play_control("Enter fullscreen")
-        # First-use immersive education is an Android system overlay, not the app.
-        immersive = find(("Got it",), seconds=4)
-        if immersive is not None:
-            tap(immersive)
+        dismiss_fullscreen_education()
         if refinement:
             player_refinement_pass()
         play_control("Exit fullscreen")
