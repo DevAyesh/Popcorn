@@ -25,7 +25,9 @@ in Fit is expected and is not window padding.
   images fitted to the available screen. Reset zoom returns to Fit.
 - External subtitle associations use only a system-picker-granted URI. A missing
   previously selected file is skipped. Default fit, orientation and auto-next are
-  device-local preferences. Temporarily rotating the current session or holding
+  device-local preferences. Subtitle size and appearance persist as well;
+  Standard size and Default style follow Android's caption preferences.
+  Temporarily rotating the current session or holding
   2× does not overwrite the default choice.
 
 ## Design references

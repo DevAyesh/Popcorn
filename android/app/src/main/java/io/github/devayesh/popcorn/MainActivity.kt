@@ -197,7 +197,8 @@ class MainActivity : ComponentActivity() {
             },
             enterPip = (::putInPip).takeIf { supportsPip() },
             autoNext = { mediaPreferences.autoNext }, setAutoNext = { mediaPreferences.autoNext = it },
-            defaultFit = { mediaPreferences.defaultFit }, setDefaultFit = { mediaPreferences.defaultFit = it })
+            defaultFit = { mediaPreferences.defaultFit }, setDefaultFit = { mediaPreferences.defaultFit = it },
+            captionPreferences = mediaPreferences)
         ViewCompat.setOnApplyWindowInsetsListener(library.view) { view, insets ->
             val space = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(space.left, space.top, space.right, space.bottom)

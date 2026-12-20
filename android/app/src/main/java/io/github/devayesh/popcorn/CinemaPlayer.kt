@@ -50,6 +50,7 @@ internal class CinemaPlayer(
     private val setAutoNext: (Boolean) -> Unit,
     private val defaultFit: () -> Int,
     private val setDefaultFit: (Int) -> Unit,
+    private val captionPreferences: PlaybackPreferences,
 ) {
     internal data class EpisodeChoice(
         val label: String, val coordinate: Pair<Int?, Int?>, val select: () -> Unit,
@@ -74,8 +75,6 @@ internal class CinemaPlayer(
     private var playingIndex = -1
     private var lastSeekAt = 0L
     private var lastSeekTotal = 0
-    private var subtitleSize = 1
-    private var subtitleAppearance = 0
     private val audio by lazy { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private val clearFeedback = Runnable {
         feedback.animate().cancel()
@@ -394,6 +393,7 @@ internal class CinemaPlayer(
         stopInteraction()
         setLocked(false)
         applyFit(defaultFit())
+        applyCaptions()
     }
 
     fun displaySize(): VideoSize = player?.videoSize ?: VideoSize.UNKNOWN
@@ -440,8 +440,10 @@ internal class CinemaPlayer(
             fullscreen = { fullscreen }, getFit = { fitChoice }, changeFit = ::applyFit,
             setDefaultFit = setDefaultFit, orientation = orientation, setOrientation = setOrientation,
             rotate = rotate, lock = { setLocked(true) }, pickSubtitle = pickSubtitle,
-            subtitleSize = { subtitleSize }, setSubtitleSize = { subtitleSize = it; applyCaptions() },
-            subtitleAppearance = { subtitleAppearance }, setSubtitleAppearance = { subtitleAppearance = it; applyCaptions() },
+            subtitleSize = { captionPreferences.subtitleSize },
+            setSubtitleSize = { captionPreferences.subtitleSize = it; applyCaptions() },
+            subtitleAppearance = { captionPreferences.subtitleAppearance },
+            setSubtitleAppearance = { captionPreferences.subtitleAppearance = it; applyCaptions() },
             pip = enterPip, episodes = episodeChoices, playingIndex = playingIndex,
             autoNext = autoNext, setAutoNext = setAutoNext,
             onDismiss = ::restartAutoHide).also { it.open() }
@@ -449,14 +451,15 @@ internal class CinemaPlayer(
 
     private fun applyCaptions() {
         surface.subtitleView?.apply {
-            setFractionalTextSize(floatArrayOf(.041f, .0533f, .071f)[subtitleSize])
-            setStyle(when (subtitleAppearance) {
-                1 -> CaptionStyleCompat(Color.WHITE, 0xCD000000.toInt(), Color.TRANSPARENT,
-                    CaptionStyleCompat.EDGE_TYPE_NONE, Color.BLACK, null)
-                2 -> CaptionStyleCompat(0xFFFFEB80.toInt(), Color.TRANSPARENT, Color.TRANSPARENT,
-                    CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null)
-                else -> CaptionStyleCompat.DEFAULT
-            })
+            if (captionPreferences.subtitleSize == 1) setUserDefaultTextSize()
+            else setFractionalTextSize(if (captionPreferences.subtitleSize == 0) .041f else .071f)
+            when (captionPreferences.subtitleAppearance) {
+                1 -> setStyle(CaptionStyleCompat(Color.WHITE, 0xCD000000.toInt(), Color.TRANSPARENT,
+                    CaptionStyleCompat.EDGE_TYPE_NONE, Color.BLACK, null))
+                2 -> setStyle(CaptionStyleCompat(0xFFFFEB80.toInt(), Color.TRANSPARENT, Color.TRANSPARENT,
+                    CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null))
+                else -> setUserDefaultStyle()
+            }
         }
     }
 

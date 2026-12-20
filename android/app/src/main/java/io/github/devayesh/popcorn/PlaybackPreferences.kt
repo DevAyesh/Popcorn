@@ -15,6 +15,13 @@ internal class PlaybackPreferences(private val preferences: SharedPreferences) {
         get() = preferences.getInt("playback:orientation", 0).coerceIn(0, 2)
         set(value) { preferences.edit().putInt("playback:orientation", value.coerceIn(0, 2)).apply() }
 
+    var subtitleSize: Int
+        get() = preferences.getInt("playback:subtitleSize", 1).coerceIn(0, 2)
+        set(value) { preferences.edit().putInt("playback:subtitleSize", value.coerceIn(0, 2)).apply() }
+    var subtitleAppearance: Int
+        get() = preferences.getInt("playback:subtitleAppearance", 0).coerceIn(0, 2)
+        set(value) { preferences.edit().putInt("playback:subtitleAppearance", value.coerceIn(0, 2)).apply() }
+
     fun subtitle(video: String): Pair<String, String>? = preferences.getString("subtitle:uri:$video", null)?.let { uri ->
         preferences.getString("subtitle:mime:$video", null)?.let { uri to it }
     }
