@@ -4,6 +4,7 @@ import java.util.Locale
 
 internal object LibraryRules {
     private val extensions = setOf("mp4", "m4v", "mkv", "mov", "webm", "ts", "m2ts", "avi", "wmv", "flv", "mpg", "mpeg", "3gp")
+    private val separatorRuns = Regex("[._]+")
     data class EpisodeInfo(val seriesTitle: String, val season: Int, val number: Int, val episodeTitle: String?)
     data class Season<T>(val number: Int, val episodes: List<T>)
     data class Series<T>(val title: String, val seasons: List<Season<T>>)
@@ -20,7 +21,7 @@ internal object LibraryRules {
         // Only remove known media extensions, so dotted extensionless names are preserved.
         val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val stem = if (extension in extensions) name.substringBeforeLast('.') else name
-        return stem.replace(Regex("[._]+"), " ").trim().ifBlank { name }
+        return stem.replace(separatorRuns, " ").trim().ifBlank { name }
     }
 
     /** Compatibility for standalone filenames; Film consumers use the scoped identity. */
@@ -30,16 +31,21 @@ internal object LibraryRules {
         }
     }
 
-    fun groupResolvedEpisodes(films: Iterable<Film>): EpisodeGroups<Film> {
+    fun groupResolvedEpisodes(films: Iterable<Film>, checkpoint: () -> Unit = {}): EpisodeGroups<Film> {
         val groups = linkedMapOf<String, MutableList<Film>>()
         val ungrouped = mutableListOf<Film>()
         for (film in films) {
+            checkpoint()
             val key = film.localGroupKey
             if (key == null) ungrouped += film else groups.getOrPut(key) { mutableListOf() }.add(film)
         }
         val series = groups.values.map { entries ->
+            checkpoint()
             val seasons = entries.groupBy { requireNotNull(it.identity.season) }.toSortedMap().map { (number, episodes) ->
-                Season(number, episodes.sortedWith(localEpisodeOrder))
+                Season(number, episodes.sortedWith { first, second ->
+                    checkpoint()
+                    localEpisodeOrder.compare(first, second)
+                })
             }
             Series(entries.first().identity.seriesTitle ?: "Unidentified series", seasons)
         }.sortedBy { it.title.lowercase(Locale.ROOT) }

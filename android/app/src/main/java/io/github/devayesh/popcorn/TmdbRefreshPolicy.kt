@@ -5,7 +5,6 @@ import java.security.MessageDigest
 internal object TmdbRefreshPolicy {
     const val FRESH_MS = 24L * 60 * 60 * 1000
     const val RETRY_MS = 5L * 60 * 1000
-    const val MAX_PENDING = 12
     const val MAX_DISK_ENTRIES = 80
 
     fun fresh(fetchedAt: Long, now: Long) = (now - fetchedAt) in 0 until FRESH_MS
@@ -18,8 +17,17 @@ internal object TmdbRefreshPolicy {
     }
 
     fun aliasKey(kind: TmdbCatalog.Kind, localScope: String) = "v3:alias:en-US:${kind.prefix}:${digest(localScope)}"
-    fun digest(key: String) = MessageDigest.getInstance("SHA-256")
-        .digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+    private const val HEX = "0123456789abcdef"
+    fun digest(key: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+        return buildString(bytes.size * 2) {
+            for (byte in bytes) {
+                val value = byte.toInt() and 0xFF
+                append(HEX[value ushr 4])
+                append(HEX[value and 0x0F])
+            }
+        }
+    }
 
     fun retryDelay(header: String?, now: Long): Long {
         val seconds = header?.trim()?.toLongOrNull()?.coerceIn(0L, 3600L)

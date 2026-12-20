@@ -3,6 +3,7 @@ package io.github.devayesh.popcorn
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.AtomicFile
+import android.util.LruCache
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -15,12 +16,19 @@ internal class TmdbDiskCache(private val directory: File) {
 
     data class Match(val tmdbId: Int, val fetched: Long)
 
-    fun readMatch(id: String): Match? = runCatching {
-        val file = File(directory, "a-${TmdbRefreshPolicy.digest(id)}.json")
-        val data = JSONObject(file.readText())
-        val tmdbId = data.optInt("tmdbId")
-        if (data.optString("id") != id || tmdbId <= 0) null else Match(tmdbId, data.getLong("at"))
-    }.getOrNull()
+    private var writesUntilPrune = 1
+    private val recentMatches = LruCache<String, Match>(96)
+
+    fun readMatch(id: String): Match? {
+        recentMatches.get(id)?.let { return it }
+        return runCatching {
+            val file = File(directory, "a-${TmdbRefreshPolicy.digest(id)}.json")
+            val data = JSONObject(file.readText())
+            val tmdbId = data.optInt("tmdbId")
+            if (data.optString("id") != id || tmdbId <= 0) null
+            else Match(tmdbId, data.getLong("at")).also { recentMatches.put(id, it) }
+        }.getOrNull()
+    }
 
     fun writeMatch(id: String, match: Match) = runCatching {
         directory.mkdirs()
@@ -34,15 +42,21 @@ internal class TmdbDiskCache(private val directory: File) {
             file.failWrite(stream)
             throw e
         }
-        prune()
+        recentMatches.put(id, match)
+        maybePrune()
     }.getOrNull()
 
-    private fun prune() {
+    private fun maybePrune() {
+        if (--writesUntilPrune > 0) return
+        // One scan on startup, then one per batch. The serialized writer permits
+        // at most seven extra entries between sweeps.
+        writesUntilPrune = 8
         val entries = directory.listFiles().orEmpty()
             .filter { it.extension == "json" && (it.name.startsWith("m-") || it.name.startsWith("a-")) }
-            .sortedByDescending(File::lastModified)
-        for ((prefix, group) in entries.groupBy { it.name.first() }) {
-            for (file in group.drop(TmdbRefreshPolicy.MAX_DISK_ENTRIES)) {
+            .map { it to it.lastModified() }
+            .groupBy { (file, _) -> file.name.first() }
+        for ((prefix, group) in entries) {
+            for ((file, _) in group.sortedByDescending { (_, modified) -> modified }.drop(TmdbRefreshPolicy.MAX_DISK_ENTRIES)) {
                 file.delete()
                 if (prefix == 'm') {
                     File(directory, file.nameWithoutExtension + ".jpg").delete()
@@ -52,17 +66,25 @@ internal class TmdbDiskCache(private val directory: File) {
         }
     }
 
-    fun read(id: String): Entry? = runCatching {
+    fun read(id: String, use: TmdbImageUse = TmdbImageUse.Full): Entry? = runCatching {
         val name = prefix(id)
         val file = File(directory, "$name.json")
         if (!file.isFile) return null
         val data = JSONObject(file.readText())
         if (data.optString("id") != id) return null
-        val poster = if (data.optBoolean("hasPoster")) BitmapFactory.decodeFile(File(directory, "$name.jpg").path)
-            else null
-        val backdrop = if (data.optBoolean("hasBackdrop")) BitmapFactory.decodeFile(
-            File(directory, "$name.backdrop.jpg").path
-        ) else null
+        fun decodePoster() = if (data.optBoolean("hasPoster")) BitmapFactory.decodeFile(File(directory, "$name.jpg").path) else null
+        fun decodeBackdrop(): Bitmap? {
+            if (!data.optBoolean("hasBackdrop")) return null
+            val path = File(directory, "$name.backdrop.jpg").path
+            if (use != TmdbImageUse.CompactEpisode) return BitmapFactory.decodeFile(path)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 300) sample *= 2
+            return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+        }
+        val (poster, backdrop) = use.images(::decodePoster, ::decodeBackdrop)
         val genres = data.optJSONArray("genres")?.let { names ->
             (0 until minOf(names.length(), 5)).mapNotNull { i ->
                 names.optString(i).take(60).takeIf { !names.isNull(i) && it.isNotBlank() }
@@ -116,7 +138,7 @@ internal class TmdbDiskCache(private val directory: File) {
             } catch (_: Exception) {
                 metadata.failWrite(stream)
             }
-            prune()
+            maybePrune()
         }
     }
 
@@ -126,8 +148,17 @@ internal class TmdbDiskCache(private val directory: File) {
             file.delete()
             return false
         }
+        val atomic = AtomicFile(file)
         return runCatching {
-            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            val stream = atomic.startWrite()
+            try {
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, stream))
+                atomic.finishWrite(stream)
+                true
+            } catch (e: Exception) {
+                atomic.failWrite(stream)
+                throw e
+            }
         }.getOrDefault(false)
     }
 }

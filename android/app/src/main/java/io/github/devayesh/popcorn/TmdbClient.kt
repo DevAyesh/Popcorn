@@ -15,6 +15,7 @@ import java.io.IOException
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
@@ -38,23 +39,44 @@ internal class TmdbClient(cacheDirectory: File, manualMatchFile: File) {
     private val work = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(12))
     private val validImagePath = Regex("/[a-zA-Z0-9_-]{1,160}\\.(?:jpg|jpeg|png)")
     private class HttpFailure(val status: Int, val retryMs: Long) : IOException()
+    private class Abandoned : IOException()
     private val disk = TmdbDiskCache(cacheDirectory)
     private val manual = TmdbManualMatches(manualMatchFile)
     private data class Memory(val response: Response<Metadata>, val retryAt: Long)
     private data class NoMatch(val note: String, val at: Long)
     private class Unresolved(val messageForUser: String) : IOException()
-    private data class CachedSeason(val payload: JSONObject, val at: Long)
-    private val seasons = LruCache<String, CachedSeason>(6)
-    private val noMatches = LruCache<String, NoMatch>(80)
-    private val memory = object : LruCache<String, Memory>(12 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Memory): Int = with(value.response.value) {
-            (this?.poster?.byteCount ?: 0) + (this?.backdrop?.byteCount ?: 0) + 12_000
+    private data class CachedSeason(val payload: JSONObject, val at: Long) {
+        val episodes by lazy(LazyThreadSafetyMode.NONE) {
+            val rows = payload.optJSONArray("episodes")
+            val indexed = mutableMapOf<Int, JSONObject>()
+            val duplicates = mutableSetOf<Int>()
+            val season = payload.optInt("season_number", -1)
+            for (index in 0 until minOf(rows?.length() ?: 0, 250)) {
+                val row = rows?.optJSONObject(index) ?: continue
+                val number = row.optInt("episode_number", -1)
+                if (row.optInt("id") > 0 && row.optInt("season_number", -1) == season && number > 0) {
+                    if (indexed.put(number, row) != null) duplicates += number
+                }
+            }
+            duplicates.forEach(indexed::remove)
+            indexed
         }
     }
+    private val seasons = LruCache<String, CachedSeason>(6)
+    private val noMatches = LruCache<String, NoMatch>(80)
     private val images = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
-    private val pending = mutableMapOf<String, MutableList<(Response<Metadata>) -> Unit>>()
+    private data class AliasScope(val kind: TmdbCatalog.Kind, val local: String)
+    private val aliases = LruCache<AliasScope, String>(96)
+    private data class LookupKey(val scope: String, val target: TmdbCatalog.Target, val use: TmdbImageUse)
+    private data class Lookup(val film: Film, val key: String, val generation: Int)
+    private val pending = TmdbRequests<LookupKey, Lookup, Response<Metadata>>()
+    private val scopedMemory = object : LruCache<LookupKey, Memory>(12 * 1024 * 1024) {
+        override fun sizeOf(key: LookupKey, value: Memory): Int = with(value.response.value) {
+            (this?.poster?.allocationByteCount ?: 0) + (this?.backdrop?.allocationByteCount ?: 0) + 12_000
+        }
+    }
     private val mutableRevision = MutableStateFlow(0)
     val revision = mutableRevision.asStateFlow()
     @Volatile private var generation = 0
@@ -64,7 +86,7 @@ internal class TmdbClient(cacheDirectory: File, manualMatchFile: File) {
         generation++
         blockedUntil = 0L
         pending.clear()
-        memory.evictAll()
+        scopedMemory.evictAll()
         images.evictAll()
         noMatches.evictAll()
         seasons.evictAll()
@@ -78,7 +100,10 @@ internal class TmdbClient(cacheDirectory: File, manualMatchFile: File) {
     }
 
     private fun kind(film: Film) = if (film.episode) TmdbCatalog.Kind.Tv else TmdbCatalog.Kind.Movie
-    private fun alias(film: Film, kind: TmdbCatalog.Kind) = TmdbRefreshPolicy.aliasKey(kind, film.identity.matchScope)
+    private fun alias(film: Film, kind: TmdbCatalog.Kind): String {
+        val scope = AliasScope(kind, film.identity.matchScope)
+        return aliases.get(scope) ?: TmdbRefreshPolicy.aliasKey(kind, scope.local).also { aliases.put(scope, it) }
+    }
 
     /** Consumer can unregister without canceling shared lookups owned by another screen. */
     fun find(film: Film, key: String, done: (Response<Metadata>) -> Unit): () -> Unit {
@@ -91,10 +116,18 @@ internal class TmdbClient(cacheDirectory: File, manualMatchFile: File) {
         return findTarget(film, TmdbCatalog.Target(kind, episode?.season, episode?.number), key, done)
     }
 
-    fun findEpisodePreview(film: Film, key: String, done: (Response<Metadata>) -> Unit): () -> Unit {
+    fun findEpisodePreview(film: Film, key: String, done: (Response<Metadata>) -> Unit): () -> Unit =
+        findEpisodePreview(film, key, TmdbImageUse.EpisodePreview, done)
+
+    fun findCompactEpisodePreview(film: Film, key: String, done: (Response<Metadata>) -> Unit): () -> Unit =
+        findEpisodePreview(film, key, TmdbImageUse.CompactEpisode, done)
+
+    private fun findEpisodePreview(
+        film: Film, key: String, use: TmdbImageUse, done: (Response<Metadata>) -> Unit,
+    ): () -> Unit {
         val episode = TmdbQuery.episodeFromFilm(film) ?: return find(film, key, done)
         return findTarget(film, TmdbCatalog.Target(TmdbCatalog.Kind.Tv, episode.season, episode.number),
-            key, done, preview = true)
+            key, done, use)
     }
 
     fun findSeries(film: Film, key: String, done: (Response<Metadata>) -> Unit): () -> Unit =
@@ -102,6 +135,14 @@ internal class TmdbClient(cacheDirectory: File, manualMatchFile: File) {
 
     fun findSeason(film: Film, season: Int, key: String, done: (Response<Metadata>) -> Unit): () -> Unit =
         findTarget(film, TmdbCatalog.Target(TmdbCatalog.Kind.Tv, season), key, done)
+
+    fun findMovieCard(film: Film, key: String, wide: Boolean, done: (Response<Metadata>) -> Unit): () -> Unit =
+        findTarget(film, TmdbCatalog.Target(TmdbCatalog.Kind.Movie), key, done,
+            if (wide) TmdbImageUse.Banner else TmdbImageUse.Poster)
+
+    fun findSeriesCard(film: Film, key: String, wide: Boolean, done: (Response<Metadata>) -> Unit): () -> Unit =
+        findTarget(film, TmdbCatalog.Target(TmdbCatalog.Kind.Tv), key, done,
+            if (wide) TmdbImageUse.Banner else TmdbImageUse.Poster)
 
     fun manualCandidates(film: Film, search: String, key: String, done: (Response<List<ManualCandidate>>) -> Unit) {
         val query = search.trim().take(160)
@@ -124,13 +165,12 @@ internal class TmdbClient(cacheDirectory: File, manualMatchFile: File) {
     }
 
     fun setManualMatch(film: Film, id: Int?, done: (Response<Boolean>) -> Unit) {
-        val scope = alias(film, kind(film))
         submit<Boolean>({ result ->
             if (result.value == true) invalidate()
             done(result)
         }) {
             try {
-                manual.set(scope, id)
+                manual.set(alias(film, kind(film)), id)
                 Response(true)
             } catch (_: Exception) {
                 Response(note = "Couldn’t save the match on this device.")
@@ -140,61 +180,83 @@ internal class TmdbClient(cacheDirectory: File, manualMatchFile: File) {
 
     private fun findTarget(
         film: Film, target: TmdbCatalog.Target, key: String, done: (Response<Metadata>) -> Unit,
-        preview: Boolean = false,
+        use: TmdbImageUse = TmdbImageUse.Full,
     ): () -> Unit {
-        val query = TmdbQuery.fromFilm(film)
-        val scope = alias(film, target.kind)
-        val requestKey = "$scope:${target.season ?: "-"}:${target.episode ?: "-"}:$preview"
+        if (work.isShutdown) return {}
+        val request = LookupKey(film.identity.matchScope, target, use)
         val now = System.currentTimeMillis()
-        memory.get(requestKey)?.takeIf { now < it.retryAt }?.let { done(it.response); return {} }
-        val existing = pending[requestKey]
-        if (existing != null) {
-            if (existing.size >= 16) {
-                done(Response(note = "Still loading other titles. Reopen Details in a moment to retry."))
-                return {}
+        scopedMemory.get(request)?.takeIf { now < it.retryAt }?.let { done(it.response); return {} }
+        if (use != TmdbImageUse.Full) {
+            scopedMemory.get(request.copy(use = TmdbImageUse.Full))
+                ?.takeIf { now < it.retryAt && it.response.value != null }?.let { full ->
+                    val value = checkNotNull(full.response.value)
+                    val (poster, backdrop) = use.images({ value.poster }, { value.backdrop })
+                    done(full.response.copy(value = value.copy(poster = poster, backdrop = backdrop)))
+                    return {}
+                }
+        }
+        val priority = if (use == TmdbImageUse.Full) TmdbRequests.Priority.Detail else TmdbRequests.Priority.Card
+        val cancel = pending.subscribe(request, Lookup(film, key, generation), priority, done)
+        pumpLookups()
+        return cancel
+    }
+
+    private fun pumpLookups() {
+        if (work.isShutdown) return
+        val job = pending.next() ?: return
+        val request = job.key
+        val (film, key, requested) = job.input
+        try {
+            work.execute {
+                fun wanted() = job.wanted && requested == generation && !Thread.currentThread().isInterrupted
+                val value = try {
+                    if (!wanted()) null else load(alias(film, request.target.kind), film,
+                        request.target, key, requested, request.use, ::wanted)
+                } catch (_: Abandoned) {
+                    null
+                } catch (_: Exception) {
+                    Memory(Response(note = "Couldn’t reach TMDB. Local playback still works."),
+                        System.currentTimeMillis() + TmdbRefreshPolicy.RETRY_MS)
+                }
+                main.post {
+                    if (!work.isShutdown) {
+                        val valid = value?.takeIf { requested == generation }
+                        if (valid != null && job.wanted) scopedMemory.put(request, valid)
+                        try { pending.finish(job, valid?.response) } finally { pumpLookups() }
+                    }
+                }
             }
-            existing.add(done)
-            return { existing.remove(done) }
+        } catch (_: RejectedExecutionException) {
+            // Manual requests share the bounded executor; their completion restarts the pump.
+            pending.finish(job, null)
         }
-        if (pending.size >= TmdbRefreshPolicy.MAX_PENDING) {
-            done(Response(note = "Still loading other titles. Reopen Details in a moment to retry."))
-            return {}
-        }
-        val listeners = mutableListOf(done)
-        pending[requestKey] = listeners
-        val requestGeneration = generation
-        submit({ response: Response<Memory> ->
-            if (requestGeneration == generation) {
-                val value = response.value
-                if (value != null) memory.put(requestKey, value)
-                pending.remove(requestKey)?.toList()?.forEach { it(value?.response ?: Response(note = response.note)) }
-            }
-        }) {
-            Response(load(scope, query, target, key, requestGeneration, preview))
-        }
-        return { listeners.remove(done) }
     }
 
     private fun load(
-        scope: String, query: TmdbQuery.Title, target: TmdbCatalog.Target, key: String, requested: Int,
-        preview: Boolean,
+        scope: String, film: Film, target: TmdbCatalog.Target, key: String, requested: Int,
+        use: TmdbImageUse, wanted: () -> Boolean,
     ): Memory {
+        fun requireWanted() { if (!wanted()) throw Abandoned() }
+        requireWanted()
         val now = System.currentTimeMillis()
         val manualId = runCatching { manual.read(scope) }.getOrNull()
         val oldMatch = if (manualId == null) disk.readMatch(scope) else null
         var id = manualId ?: oldMatch?.tmdbId
         fun savedEntry(remoteId: Int): TmdbDiskCache.Entry? {
-            val full = disk.read(target.cacheKey(remoteId))
-            if (!preview || full?.let { TmdbRefreshPolicy.fresh(it.fetched, now) } == true) return full
-            val summary = disk.read(target.cacheKey(remoteId) + ":preview")
-            return listOfNotNull(full, summary).maxByOrNull { it.fetched }
+            val base = target.cacheKey(remoteId)
+            if (use == TmdbImageUse.Full) return disk.read(base)
+            val exact = disk.read(base + use.suffix, use)
+            if (exact?.let { TmdbRefreshPolicy.fresh(it.fetched, now) } == true) return exact
+            val general = if (use == TmdbImageUse.CompactEpisode)
+                disk.read(base + TmdbImageUse.EpisodePreview.suffix, use) else null
+            if (general?.let { TmdbRefreshPolicy.fresh(it.fetched, now) } == true) return general
+            val full = disk.read(base, use)
+            return listOfNotNull(exact, general, full).maxByOrNull { it.fetched }
         }
         var saved = id?.let(::savedEntry)
         fun result(value: Metadata?, note: String?, next: Long) =
             Memory(Response(value, note, manualId != null), next)
-        if (requested != generation || Thread.currentThread().isInterrupted) {
-            return result(null, "TMDB settings changed.", now)
-        }
+        requireWanted()
         val freshMatch = manualId != null || oldMatch?.let { TmdbRefreshPolicy.fresh(it.fetched, now) } == true
         if (freshMatch && saved != null && TmdbRefreshPolicy.fresh(saved.fetched, now)) {
             val expiry = minOf(
@@ -207,6 +269,7 @@ internal class TmdbClient(cacheDirectory: File, manualMatchFile: File) {
         if (key.isBlank()) return result(saved?.value, "Set a TMDB key in Settings to retrieve metadata.", now)
         return try {
             if (!freshMatch) {
+                val query = TmdbQuery.fromFilm(film)
                 if (query.text.isBlank()) {
                     return result(null, "The series name is unavailable. Use Fix match to identify it.", now + TmdbRefreshPolicy.RETRY_MS)
                 }
@@ -215,7 +278,9 @@ internal class TmdbClient(cacheDirectory: File, manualMatchFile: File) {
                 }
                 // A remake may have the same name; one episode's season is not
                 // enough to choose an identity for all its local seasons.
+                requireWanted()
                 val exact = TmdbCatalog.exact(query, candidates(target.kind, query, key))
+                requireWanted()
                 val match = exact.singleOrNull()
                     ?: throw Unresolved(if (exact.isEmpty()) "No exact TMDB match. Your local video is unchanged."
                     else "Multiple TMDB matches. Use Fix match to choose.")
@@ -227,13 +292,14 @@ internal class TmdbClient(cacheDirectory: File, manualMatchFile: File) {
                 }
             }
             val resolvedId = checkNotNull(id)
-            if (requested != generation || Thread.currentThread().isInterrupted) {
-                return result(null, "TMDB settings changed.", now)
-            }
-            val metadata = details(target, resolvedId, key, preview, requested)
-            val detailKey = target.cacheKey(resolvedId) + if (preview) ":preview" else ""
+            requireWanted()
+            val metadata = details(target, resolvedId, key, use, requested, ::requireWanted)
+            requireWanted()
+            val detailKey = target.cacheKey(resolvedId) + use.suffix
             if (requested == generation) disk.write(detailKey, metadata, now)
             result(metadata, null, now + TmdbRefreshPolicy.FRESH_MS)
+        } catch (error: Abandoned) {
+            throw error
         } catch (error: Unresolved) {
             if (requested == generation && id == oldMatch?.tmdbId && !freshMatch) {
                 noMatches.put(scope, NoMatch(error.messageForUser, now))
@@ -275,34 +341,33 @@ internal class TmdbClient(cacheDirectory: File, manualMatchFile: File) {
             }.distinctBy(TmdbCatalog.Candidate::id).toList()
     }
 
-    private fun seasonPayload(id: Int, season: Int, key: String, requested: Int): JSONObject {
+    private fun seasonPayload(id: Int, season: Int, key: String, requested: Int): CachedSeason {
         val target = TmdbCatalog.Target(TmdbCatalog.Kind.Tv, season)
         val path = target.path(id)
         val now = System.currentTimeMillis()
-        seasons.get(path)?.takeIf { TmdbRefreshPolicy.fresh(it.at, now) }?.let { return it.payload }
+        seasons.get(path)?.takeIf { TmdbRefreshPolicy.fresh(it.at, now) }?.let { return it }
         val data = json("$path?language=en-US", key)
         if (!target.matches(id, data.optInt("id"), data.optInt("season_number", -1), -1)) {
             throw Unresolved("TMDB returned a different season. No metadata was applied.")
         }
-        if (requested == generation) seasons.put(path, CachedSeason(data, now))
-        return data
+        return CachedSeason(data, now).also { if (requested == generation) seasons.put(path, it) }
     }
 
-    private fun details(target: TmdbCatalog.Target, id: Int, key: String, preview: Boolean, requested: Int): Metadata {
+    private fun details(
+        target: TmdbCatalog.Target, id: Int, key: String, use: TmdbImageUse, requested: Int,
+        requireWanted: () -> Unit,
+    ): Metadata {
         val season = target.season
+        val detailQuery = use.detailQuery
         val data = when {
-            season != null && target.episode == null -> seasonPayload(id, season, key, requested)
-            season != null && preview -> {
+            season != null && target.episode == null -> seasonPayload(id, season, key, requested).payload
+            season != null && use.fromSeason -> {
                 // A season response has the episode title, overview, score, date,
                 // runtime and still. Reuse it for rows; Details requests its own IMDb ID.
-                val rows = seasonPayload(id, season, key, requested).optJSONArray("episodes")
-                (0 until minOf(rows?.length() ?: 0, 250)).asSequence()
-                    .mapNotNull { rows?.optJSONObject(it) }
-                    .filter { target.matches(id, it.optInt("id"), it.optInt("season_number", -1), it.optInt("episode_number", -1)) }
-                    .singleOrNull()
-                    ?: json("${target.path(id)}?language=en-US&append_to_response=external_ids,credits", key)
+                seasonPayload(id, season, key, requested).episodes[target.episode]
+                    ?: run { requireWanted(); json("${target.path(id)}$detailQuery", key) }
             }
-            else -> json("${target.path(id)}?language=en-US&append_to_response=external_ids,credits", key)
+            else -> json("${target.path(id)}$detailQuery", key)
         }
         val visibleShowId = data.optInt("show_id")
         if ((visibleShowId > 0 && visibleShowId != id) ||
@@ -315,9 +380,19 @@ internal class TmdbClient(cacheDirectory: File, manualMatchFile: File) {
             target.season == null -> "first_air_date"
             else -> "air_date"
         })
-        val backdrop = if (target.episode != null) image(data.string("still_path"), "w780")
-            else if (target.season == null) image(data.string("backdrop_path"), "w780") else null
-        val poster = if (target.episode == null) image(data.string("poster_path"), "w342") else null
+        fun loadPoster(): Bitmap? {
+            requireWanted()
+            return if (target.episode == null) image(data.string("poster_path"), "w342") else null
+        }
+        fun loadBackdrop(): Bitmap? {
+            requireWanted()
+            return when {
+                target.episode != null -> image(data.string("still_path"), if (use == TmdbImageUse.CompactEpisode) "w300" else "w780")
+                target.season == null -> image(data.string("backdrop_path"), "w780")
+                else -> null
+            }
+        }
+        val (poster, backdrop) = use.images(::loadPoster, ::loadBackdrop)
         val imdb = TmdbQuery.imdbId(data.optJSONObject("external_ids")?.string("imdb_id").orEmpty())
             ?: if (movie) TmdbQuery.imdbId(data.string("imdb_id")) else null
         val credits = data.optJSONObject("credits")
@@ -406,14 +481,19 @@ internal class TmdbClient(cacheDirectory: File, manualMatchFile: File) {
                 } catch (_: Exception) {
                     Response(note = "Couldn’t reach TMDB. Local playback still works.")
                 }
-                main.post { if (!work.isShutdown) done(response) }
+                main.post {
+                    if (!work.isShutdown) {
+                        try { done(response) } finally { pumpLookups() }
+                    }
+                }
             }
-        } catch (_: java.util.concurrent.RejectedExecutionException) {
+        } catch (_: RejectedExecutionException) {
             done(Response(note = "Please wait for the current TMDB request to finish."))
         }
     }
 
     fun close() {
+        pending.clear()
         work.shutdownNow()
         main.removeCallbacksAndMessages(null)
     }

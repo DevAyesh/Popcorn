@@ -35,7 +35,7 @@ internal fun CinemaHome(
     onSeriesDetails: (Film, String, List<Film>) -> Unit, state: LazyListState,
 ) {
     val sorted = remember(films) { films.sortedByDescending(Film::modified) }
-    val inProgress = remember(films, resumeAt, watched) { sorted.filter { !watched(it) && resumeAt(it) > 0 }.take(12) }
+    val inProgress = remember(films, resumeAt, watched) { sorted.asSequence().filter { !watched(it) && resumeAt(it) > 0 }.take(12).toList() }
     val feature = sorted.firstOrNull { it !in inProgress } ?: sorted.firstOrNull()
     val more = remember(films) {
         recentShelf(films, seriesKey = { it.identity.seriesKey?.takeIf { _ -> it.identity.seriesTitle != null } },
@@ -73,7 +73,7 @@ internal fun CinemaHome(
                     SectionHeading("Recently modified")
                     Spacer(Modifier.height(9.dp))
                     LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(more, key = { it.key }) { tile ->
+                        items(more, key = { it.key }, contentType = { if (it.series) "series" else "movie" }) { tile ->
                             val film = tile.representative
                             val title = film.identity.seriesTitle.takeIf { tile.series } ?: film.title
                             val label = if (tile.series) "$title, TV series, ${tile.members.size} local episodes" else title
@@ -113,7 +113,7 @@ private fun Feature(
     film: Film, artwork: VideoArtwork, tmdb: TmdbClient, key: String?, position: Long,
     onPlay: (Film) -> Unit, onDetails: (Film) -> Unit
 ) {
-    val meta = rememberCinemaMetadata(film, tmdb, key)
+    val meta = rememberCinemaMetadata(film, tmdb, key, wide = true)
     val colors = MaterialTheme.colorScheme
     val config = LocalConfiguration.current
     val fontScale = LocalDensity.current.fontScale

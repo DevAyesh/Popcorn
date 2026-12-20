@@ -9,6 +9,7 @@ internal data class Film(
     val name: String,
     val modified: Long = 0,
     val location: MediaLocation? = null,
+    val sizeBytes: Long? = null,
 ) {
     val identity: MediaIdentity = MediaResolver.resolve(name, location, uri.toString())
     val title get() = identity.displayTitle

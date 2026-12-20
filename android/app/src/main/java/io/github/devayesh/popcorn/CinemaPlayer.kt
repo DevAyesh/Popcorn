@@ -98,7 +98,7 @@ internal class CinemaPlayer(
 
     private fun refreshProgress() {
         val media = player ?: return
-        if (!view.isAttachedToWindow || !view.isShown || inPip) return
+        if (!view.isAttachedToWindow || !view.isShown || inPip || !controlsShown) return
         if (!scrubbing && !gestureScrubbing) updateProgress(media)
         if (media.isPlaying || media.isLoading) main.postDelayed(progress, 240L)
     }
@@ -518,7 +518,12 @@ internal class CinemaPlayer(
 
     private fun setControls(requested: Boolean, animate: Boolean = true) {
         val shown = requested && !locked && !inPip
+        val changed = controlsShown != shown
         controlsShown = shown
+        if (changed) {
+            main.removeCallbacks(progress)
+            if (shown && !scrubbing && !gestureScrubbing) main.post(progress)
+        }
         controls.animate().cancel()
         controls.importantForAccessibility = if (shown) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
             else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

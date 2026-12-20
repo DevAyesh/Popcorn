@@ -1,7 +1,5 @@
 package io.github.devayesh.popcorn
 
-import android.view.View
-import android.widget.ImageView
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -41,6 +39,8 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,7 +54,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
@@ -69,26 +68,29 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** Bridge the already bounded, main-thread callback catalog to a visible composable's lifecycle. */
 @Composable
 internal fun rememberCinemaMetadata(
-    film: Film, tmdb: TmdbClient, savedKey: String?, series: Boolean = false,
+    film: Film, tmdb: TmdbClient, savedKey: String?, series: Boolean = false, wide: Boolean = false,
+    compactEpisode: Boolean = false,
 ): TmdbClient.Metadata? {
     val revision by tmdb.revision.collectAsStateWithLifecycle()
-    var result by remember(film.uri, film.identity, tmdb, savedKey, series, revision) {
+    var result by remember(film.uri, film.identity, tmdb, savedKey, series, wide, compactEpisode, revision) {
         mutableStateOf<TmdbClient.Metadata?>(null)
     }
-    DisposableEffect(film.uri, film.identity, tmdb, savedKey, series, revision) {
+    DisposableEffect(film.uri, film.identity, tmdb, savedKey, series, wide, compactEpisode, revision) {
         val receive: (TmdbClient.Response<TmdbClient.Metadata>) -> Unit = { result = it.value }
         val cancel = when {
             savedKey == null -> null
-            series -> tmdb.findSeries(film, savedKey, receive)
+            series -> tmdb.findSeriesCard(film, savedKey, wide, receive)
+            film.episode && compactEpisode -> tmdb.findCompactEpisodePreview(film, savedKey, receive)
             film.episode -> tmdb.findEpisodePreview(film, savedKey, receive)
-            else -> tmdb.find(film, savedKey, receive)
+            else -> tmdb.findMovieCard(film, savedKey, wide, receive)
         }
         onDispose { cancel?.invoke() }
     }
@@ -104,7 +106,7 @@ internal fun CinemaArtwork(
     savedKey: String?,
     modifier: Modifier = Modifier,
 ) {
-    CinemaArtworkContent(film, wide, artwork, rememberCinemaMetadata(film, tmdb, savedKey), modifier)
+    CinemaArtworkContent(film, wide, artwork, rememberCinemaMetadata(film, tmdb, savedKey, wide = wide), modifier)
 }
 
 @Composable
@@ -131,19 +133,7 @@ internal fun CinemaArtworkContent(
                 modifier = Modifier.size(if (wide) 30.dp else 24.dp),
                 tint = colors.onSurfaceVariant.copy(alpha = .48f),
             )
-            // A distinct AndroidView identity prevents a prior clip's decoded frame from being reused.
-            // Remote art is layered above the local preview; a late local decode cannot overwrite it.
-            val needsLocalPreview = remember { remote == null }
-            if (needsLocalPreview) AndroidView(
-                factory = { ctx ->
-                    ImageView(ctx).apply {
-                        scaleType = ImageView.ScaleType.CENTER_CROP
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                        artwork.bind(this, film.uri)
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+            CinemaLocalFrame(film, artwork, needed = remote == null, modifier = Modifier.fillMaxSize())
             Crossfade(
                 targetState = image,
                 animationSpec = tween<Float>(200),
@@ -161,21 +151,21 @@ internal fun CinemaArtworkContent(
     }
 }
 
-internal enum class CinemaSort(val caption: String) {
-    TITLE_ASC("Title A–Z"),
-    TITLE_DESC("Title Z–A"),
-    MODIFIED("Recently modified"),
-}
-
-private data class BrowseTile(val film: Film, val series: String? = null, val episodes: List<Film> = emptyList()) {
-    val title get() = series ?: film.title
-    val key get() = if (series == null) "media:${film.uri}" else "series:${film.localGroupKey ?: film.uri}"
+/** One scan snapshot serves Movies, TV Shows and the Lens search surface. */
+@Composable
+internal fun rememberLibraryBrowseIndex(items: List<Film>): LibraryBrowseIndex? {
+    if (items.isEmpty()) return LibraryBrowseIndex.Empty
+    var index by remember(items) { mutableStateOf<LibraryBrowseIndex?>(null) }
+    LaunchedEffect(items) {
+        index = withContext(Dispatchers.Default) { LibraryBrowseIndex.build(items) }
+    }
+    return index
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CinemaBrowse(
-    items: List<Film>,
+    index: LibraryBrowseIndex?,
     movieOnly: Boolean?,
     query: String,
     artwork: VideoArtwork,
@@ -190,38 +180,18 @@ internal fun CinemaBrowse(
 ) {
     var sort by rememberSaveable(movieOnly) { mutableStateOf(CinemaSort.TITLE_ASC) }
     var showSort by remember { mutableStateOf(false) }
-    val term = query.trim()
-    val groups = remember(items, movieOnly) {
-        if (movieOnly == true) null else LibraryRules.groupResolvedEpisodes(items.filter(Film::episode))
+    val term = remember(query) { query.trim() }
+    var prepared by remember(index, term, movieOnly, sort) {
+        mutableStateOf(if (term.isEmpty() && movieOnly != null) index?.cachedBrowseSections(movieOnly, sort) else null)
     }
-    val sections = remember(items, groups, term, movieOnly, sort) {
-        val movieTiles = items.filter { !it.episode && it.matchesLibraryQuery(term) }.map { BrowseTile(it) }
-        val seriesTiles = groups?.series.orEmpty().mapNotNull { series ->
-            val episodes = series.seasons.flatMap { it.episodes }
-            episodes.firstOrNull()?.let { BrowseTile(it, series.title, episodes) }
-        }.filter { tile ->
-            tile.series?.contains(term, ignoreCase = true) == true ||
-                tile.film.identity.seriesYear?.let { year -> "${tile.series} $year".contains(term, ignoreCase = true) } == true
-        }
-        val episodes = (if (movieOnly == false) groups?.ungrouped.orEmpty() else items.filter(Film::episode))
-            .filter { it.matchesLibraryQuery(term) }.map { BrowseTile(it) }
-        val comparator = when (sort) {
-            CinemaSort.TITLE_ASC -> compareBy<BrowseTile> { it.title.lowercase(Locale.ROOT) }
-            CinemaSort.TITLE_DESC -> compareByDescending<BrowseTile> { it.title.lowercase(Locale.ROOT) }
-            CinemaSort.MODIFIED -> compareByDescending<BrowseTile> {
-                if (it.series == null) it.film.modified else it.episodes.maxOfOrNull(Film::modified) ?: 0L
-            }.thenBy { it.title.lowercase(Locale.ROOT) }
-        }
-        when (movieOnly) {
-            true -> listOf("" to movieTiles.sortedWith(comparator))
-            false -> listOf("" to seriesTiles.sortedWith(comparator), "Ungrouped episodes" to episodes.sortedWith(comparator))
-            null -> if (term.isEmpty()) emptyList() else listOf(
-                "Movies" to movieTiles.sortedWith(comparator),
-                "Series" to seriesTiles.sortedWith(comparator),
-                "Episodes" to episodes.sortedWith(comparator),
-            )
-        }.filter { it.second.isNotEmpty() }
+    LaunchedEffect(index, term, movieOnly, sort) {
+        val snapshot = index ?: return@LaunchedEffect
+        if (prepared != null || (movieOnly == null && term.isBlank())) return@LaunchedEffect
+        if (movieOnly == null) delay(180)
+        prepared = withContext(Dispatchers.Default) { snapshot.sections(movieOnly, term, sort) }
     }
+    val sections = prepared ?: emptyList()
+    val finished = prepared != null || (movieOnly == null && term.isBlank())
 
     val title = when (movieOnly) { true -> "Movies"; false -> "TV Shows"; null -> "Search results" }
     val fontScale = LocalDensity.current.fontScale
@@ -239,7 +209,7 @@ internal fun CinemaBrowse(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            if (showHeading || movieOnly != null) item(key = "browse-heading", span = { GridItemSpan(maxLineSpan) }) {
+            if (showHeading || movieOnly != null) item(key = "browse-heading", contentType = "browse-heading", span = { GridItemSpan(maxLineSpan) }) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     if (showHeading) Text(title, modifier = Modifier.weight(1f).semantics { heading() },
                         style = MaterialTheme.typography.headlineMedium)
@@ -251,8 +221,8 @@ internal fun CinemaBrowse(
                     }
                 }
             }
-            if (sections.isEmpty()) {
-                item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+            if (finished && sections.isEmpty()) {
+                item(key = "empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
                     val headline = when {
                         movieOnly == null && term.isEmpty() -> "Find something to watch"
                         term.isNotEmpty() -> "No matching titles"
@@ -272,17 +242,26 @@ internal fun CinemaBrowse(
                 }
             }
             for ((section, tiles) in sections) {
-                if (section.isNotEmpty()) item(key = "section:$section", span = { GridItemSpan(maxLineSpan) }) {
+                if (section.isNotEmpty()) item(key = "section:$section", contentType = "section", span = { GridItemSpan(maxLineSpan) }) {
                     Text(section, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                 }
                 items(tiles, key = { entry ->
                     // Search may contain both a parent series and its own episodes.
                     "$section/${entry.key}"
-                }) { tile ->
-                    BrowsePoster(
-                        tile, artwork, tmdb, savedKey, resumeAt, durationOf, isWatched,
-                        onClick = { onDetails(tile.film, tile.series, tile.episodes) },
-                    )
+                }, contentType = { "poster" }) { tile ->
+                    val tileKey = "$section/${tile.key}"
+                    val priority by remember(state, tileKey) {
+                        derivedStateOf {
+                            if (state.layoutInfo.visibleItemsInfo.any { it.key == tileKey }) VideoArtwork.Priority.VISIBLE
+                            else VideoArtwork.Priority.PREFETCH
+                        }
+                    }
+                    CompositionLocalProvider(LocalVideoPriority provides priority) {
+                        BrowsePoster(
+                            tile, artwork, tmdb, savedKey, resumeAt, durationOf, isWatched,
+                            onClick = { onDetails(tile.film, tile.series, tile.episodes) },
+                        )
+                    }
                 }
             }
         }
@@ -324,7 +303,7 @@ private fun BrowsePoster(
     val score = metadata?.rating?.let(TmdbQuery::scoreLabel)
     val supporting = when {
         tile.series != null -> {
-            val count = tile.episodes.mapNotNull { it.identity.season }.distinct().size
+            val count = remember(tile.episodes) { tile.episodes.mapNotNull { it.identity.season }.toSet().size }
             val season = if (count == 1) "1 season" else "$count seasons"
             val episode = if (tile.episodes.size == 1) "1 episode" else "${tile.episodes.size} episodes"
             listOfNotNull("$season · $episode", film.identity.seriesYear?.toString(), score).joinToString(" · ")

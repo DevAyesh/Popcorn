@@ -140,8 +140,8 @@ internal class LibraryScreen(
     fun update(films: List<Film>, message: String, canChoose: Boolean = true,
                folderName: String? = null, preserve: Boolean = false) {
         model.transform {
-            it.copy(films = if ((!canChoose || preserve) && it.films.isNotEmpty()) it.films else films,
-                message = message, scanning = !canChoose, folder = folderName ?: it.folder)
+            it.copy(films = if (preserve && it.films.isNotEmpty()) it.films else films,
+                message = message, scanning = !canChoose, folder = folderName ?: it.folder.takeIf { canChoose || preserve })
         }
     }
     fun updateResume() = model.transform { it.copy(revision = it.revision + 1) }
@@ -189,6 +189,7 @@ internal class LibraryScreen(
         val movies = rememberLazyGridState()
         val shows = rememberLazyGridState()
         val search = rememberLazyGridState()
+        val browseIndex = rememberLibraryBrowseIndex(state.films)
         LaunchedEffect(state.query) {
             if (state.search) search.scrollToItem(0)
         }
@@ -289,7 +290,7 @@ internal class LibraryScreen(
                                                                 Text(state.message, Modifier.padding(horizontal = 18.dp, vertical = 7.dp),
                                                                     color = colors.error, style = MaterialTheme.typography.bodyMedium)
                                                             }
-                                                            CinemaBrowse(state.films, route == LibraryPage.MOVIES, "", artwork, tmdb, key,
+                                                            CinemaBrowse(browseIndex, route == LibraryPage.MOVIES, "", artwork, tmdb, key,
                                                                 resume, duration, watched, ::openDetail,
                                                                 state = if (route == LibraryPage.MOVIES) movies else shows, showHeading = false)
                                                         }
@@ -317,7 +318,7 @@ internal class LibraryScreen(
                             onClosed = { model.transform { if (it.search) it else it.copy(query = "") } },
                             modifier = Modifier.matchParentSize(),
                         ) {
-                            CinemaBrowse(state.films, null, state.query, artwork, tmdb, key, resume, duration, watched,
+                            CinemaBrowse(browseIndex, null, state.query, artwork, tmdb, key, resume, duration, watched,
                                 onDetails = { film, series, episodes ->
                                     saveSearch()
                                     keyboard?.hide()

@@ -11,6 +11,7 @@ import android.media.AudioManager
 import android.widget.Toast
 import android.net.Uri
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Build
 import android.content.res.Resources
 import android.widget.FrameLayout
@@ -40,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences("popcorn", MODE_PRIVATE) }
     private val scanner = Executors.newSingleThreadExecutor()
     private var scanTask: Future<*>? = null
+    private var scanSignal: CancellationSignal? = null
     private var scanGeneration = 0
     private var selected: Film? = null
     private var player: ExoPlayer? = null
@@ -82,7 +84,7 @@ class MainActivity : ComponentActivity() {
                 contentResolver.releasePersistableUriPermission(previous, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             if (onboardingStep == OnboardingStep.Folder) onboardingScanGeneration = scanGeneration + 1
-            refresh(force = true)
+            refresh(force = true, replacingFolder = previous != uri)
         }
     }
 
@@ -293,8 +295,10 @@ class MainActivity : ComponentActivity() {
         ViewCompat.requestApplyInsets(root)
     }
 
-    private fun refresh(force: Boolean = false) {
+    private fun refresh(force: Boolean = false, replacingFolder: Boolean = false) {
         if (!force && library.isScanning) return
+        scanSignal?.cancel()
+        scanSignal = null
         scanTask?.cancel(true)
         val generation = ++scanGeneration
         val uri = preferences.getString("folder", null)?.let(Uri::parse)
@@ -302,17 +306,21 @@ class MainActivity : ComponentActivity() {
             library.update(emptyList(), "")
             return
         }
-        library.update(emptyList(), "Scanning your folder…", canChoose = false)
+        val previousFilms = if (replacingFolder) emptyList() else libraryModel.ui.value.films
+        library.update(emptyList(), "Scanning your folder…", canChoose = false, preserve = !replacingFolder)
+        val signal = CancellationSignal().also { scanSignal = it }
         scanTask = scanner.submit {
             var folderName: String? = null
             val result = runCatching {
                 val rootId = DocumentsContract.getTreeDocumentId(uri)
-                val name = selectedFolderName(uri, rootId) ?: "Selected folder"
+                val name = selectedFolderName(uri, rootId, signal) ?: "Selected folder"
                 folderName = name
-                scan(uri, MediaFolder(rootId, name))
+                scan(uri, MediaFolder(rootId, name), signal, previousFilms)
             }
             runOnUiThread {
-                if (isDestroyed || generation != scanGeneration) return@runOnUiThread
+                if (isDestroyed || signal.isCanceled || generation != scanGeneration) return@runOnUiThread
+                scanSignal = null
+                scanTask = null
                 result.onSuccess { (films, report) ->
                     val message = when {
                         report.truncated -> "${films.size} videos found in the first 10,000 entries. Choose a smaller folder for the rest."
@@ -339,16 +347,16 @@ class MainActivity : ComponentActivity() {
                     }
                 }.onFailure {
                     if (onboardingScanGeneration == generation) onboardingScanGeneration = null
-                    library.update(emptyList(), "Could not scan this folder. Choose it again to restore access.", folderName = folderName, preserve = true)
+                    library.update(emptyList(), "Could not scan this folder. Choose it again to restore access.", folderName = folderName, preserve = !replacingFolder)
                 }
             }
         }
     }
 
-    private fun selectedFolderName(tree: Uri, rootId: String): String? = try {
+    private fun selectedFolderName(tree: Uri, rootId: String, signal: CancellationSignal): String? = try {
         val root = DocumentsContract.buildDocumentUriUsingTree(tree, rootId)
         contentResolver.query(root, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
-            null, null, null)?.use { cursor ->
+            null, null, null, signal)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0)?.takeIf(String::isNotBlank) else null
         }
     } catch (_: SecurityException) {
@@ -357,24 +365,39 @@ class MainActivity : ComponentActivity() {
         null
     }
 
-    private fun scan(tree: Uri, rootFolder: MediaFolder): Pair<List<Film>, LibraryScan.Result> {
+    private fun scan(
+        tree: Uri, rootFolder: MediaFolder, signal: CancellationSignal, previousFilms: List<Film>,
+    ): Pair<List<Film>, LibraryScan.Result> {
         val fields = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
             DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         )
+        val sizedFields = fields + DocumentsContract.Document.COLUMN_SIZE
+        var providerSupportsSize = true
         val report = LibraryScan.walk(tree.toString(), rootFolder) { id, consume ->
             try {
                 val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
-                val cursor = contentResolver.query(children, fields, null, null, null)
+                signal.throwIfCanceled()
+                val cursor = if (providerSupportsSize) {
+                    try {
+                        contentResolver.query(children, sizedFields, null, null, null, signal)
+                    } catch (_: IllegalArgumentException) {
+                        providerSupportsSize = false
+                        contentResolver.query(children, fields, null, null, null, signal)
+                    }
+                } else contentResolver.query(children, fields, null, null, null, signal)
                 if (cursor == null) false else cursor.use {
+                    val sizeColumn = it.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
                     while (it.moveToNext()) {
+                        signal.throwIfCanceled()
                         val childId = it.getString(0) ?: continue
                         val name = it.getString(1) ?: continue
                         val mime = it.getString(2)
+                        val size = if (sizeColumn >= 0 && !it.isNull(sizeColumn)) it.getLong(sizeColumn).takeIf { bytes -> bytes >= 0 } else null
                         val item = LibraryScan.Document(childId, name, mime, it.getLong(3),
-                            mime == DocumentsContract.Document.MIME_TYPE_DIR)
+                            mime == DocumentsContract.Document.MIME_TYPE_DIR, sizeBytes = size)
                         if (!consume(item)) break
                     }
                     true
@@ -385,9 +408,14 @@ class MainActivity : ComponentActivity() {
                 false
             }
         }
+        val previousByUri = previousFilms.associateBy { it.uri }
         val films = report.media.map { (document, location) ->
-            Film(DocumentsContract.buildDocumentUriUsingTree(tree, document.id),
-                document.name, document.modified, location)
+            signal.throwIfCanceled()
+            val uri = DocumentsContract.buildDocumentUriUsingTree(tree, document.id)
+            val previous = previousByUri[uri]
+            if (previous != null && previous.name == document.name && previous.modified == document.modified &&
+                previous.sizeBytes == document.sizeBytes && previous.location == location) previous
+            else Film(uri, document.name, document.modified, location, sizeBytes = document.sizeBytes)
         }.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
         return films to report
     }
@@ -645,10 +673,16 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::library.isInitialized) videoArtwork.trimMemory(level)
+    }
+
     override fun onDestroy() {
         if (::themeWipe.isInitialized) themeWipe.close()
         if (::cinemaPlayer.isInitialized) releaseVideo()
         cancelTitleLookup?.invoke()
+        scanSignal?.cancel()
         scanTask?.cancel(true)
         scanner.shutdownNow()
         videoArtwork.close()

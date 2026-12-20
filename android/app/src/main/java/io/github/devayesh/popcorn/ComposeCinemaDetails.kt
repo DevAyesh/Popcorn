@@ -1,8 +1,6 @@
 package io.github.devayesh.popcorn
 
 import android.graphics.Bitmap
-import android.view.View
-import android.widget.ImageView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -45,6 +43,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,7 +75,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
 
@@ -280,7 +279,7 @@ internal fun ComposeCinemaDetails(
                                     if (genres.isNotEmpty()) DetailNote(genres.joinToString("  ·  "))
                                 }
                                 if (isSeries && episodes.isNotEmpty()) {
-                                    val allWatched = episodes.all(isWatched)
+                                    val allWatched = remember(episodes, isWatched) { episodes.all(isWatched) }
                                     WatchedCheck(allWatched, "series", {
                                         onWatched(episodes, !allWatched)
                                     })
@@ -365,7 +364,8 @@ internal fun ComposeCinemaDetails(
                                     alpha = opacity.value
                                     translationY = offset.value
                                 }) {
-                                    DetailNote("${orderedEpisodes.size} local ${if (orderedEpisodes.size == 1) "episode" else "episodes"} · ${orderedEpisodes.count(isWatched)} watched")
+                                    val watchedCount = remember(orderedEpisodes, isWatched) { orderedEpisodes.count(isWatched) }
+                                    DetailNote("${orderedEpisodes.size} local ${if (orderedEpisodes.size == 1) "episode" else "episodes"} · $watchedCount watched")
                                     if (orderedEpisodes.isNotEmpty()) {
                                         TextButton(onClick = { watchScope = seasonTitle(selectedSeasonNumber) to orderedEpisodes },
                                             modifier = Modifier.heightIn(min = 48.dp)) {
@@ -376,7 +376,7 @@ internal fun ComposeCinemaDetails(
                                 }
                             }
                         }
-                        items(rows, key = { "episode:${it.first().uri}" }) { row ->
+                        items(rows, key = { "episode:${it.first().uri}" }, contentType = { if (grid) "episode-grid" else "episode-list" }) { row ->
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = if (grid) 4.dp else 0.dp)
                                     .graphicsLayer {
@@ -388,8 +388,17 @@ internal fun ComposeCinemaDetails(
                             ) {
                                 row.forEach { episode ->
                                     key(episode.uri) {
-                                        DetailEpisodeItem(episode, artwork, tmdb, savedKey, resumeAt, durationOf,
-                                            isWatched, onEpisode, onPlay, onWatched, grid, Modifier.weight(1f))
+                                        val rowKey = "episode:${row.first().uri}"
+                                        val priority by remember(listState, rowKey) {
+                                            derivedStateOf {
+                                                if (listState.layoutInfo.visibleItemsInfo.any { it.key == rowKey }) VideoArtwork.Priority.VISIBLE
+                                                else VideoArtwork.Priority.PREFETCH
+                                            }
+                                        }
+                                        CompositionLocalProvider(LocalVideoPriority provides priority) {
+                                            DetailEpisodeItem(episode, artwork, tmdb, savedKey, resumeAt, durationOf,
+                                                isWatched, onEpisode, onPlay, onWatched, grid, Modifier.weight(1f))
+                                        }
                                     }
                                 }
                                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -472,18 +481,7 @@ private fun DetailsArtwork(film: Film, artwork: VideoArtwork, remote: Bitmap?, m
             modifier = Modifier.size(32.dp),
             tint = colors.onSurfaceVariant,
         )
-        key(film.uri, artwork) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { context ->
-                    ImageView(context).also { image ->
-                        image.scaleType = ImageView.ScaleType.CENTER_CROP
-                        image.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                        artwork.bind(image, film.uri)
-                    }
-                },
-            )
-        }
+        CinemaLocalFrame(film, artwork, needed = remote == null, modifier = Modifier.fillMaxSize())
         AnimatedVisibility(visible = remote != null, enter = fadeIn(tween(210))) {
             remote?.let { bitmap ->
                 Image(
@@ -613,7 +611,8 @@ private fun DetailEpisodeItem(
     val info = episode.episodeInfo
     val position = resumeAt(episode).coerceAtLeast(0L)
     val duration = durationOf(episode).coerceAtLeast(0L)
-    val metadata = rememberCinemaMetadata(episode, tmdb, savedKey)
+    val compactEpisode = !grid && with(LocalDensity.current) { 72.dp.roundToPx() <= 300 }
+    val metadata = rememberCinemaMetadata(episode, tmdb, savedKey, compactEpisode = compactEpisode)
     val watched = isWatched(episode)
     val episodeTitle = metadata?.title?.takeIf(String::isNotBlank)
         ?: info?.episodeTitle?.takeIf(String::isNotBlank)
