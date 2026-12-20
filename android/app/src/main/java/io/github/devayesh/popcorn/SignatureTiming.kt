@@ -2,7 +2,8 @@ package io.github.devayesh.popcorn
 
 /** Signature motion timings in ms. Feature components share these interaction scales. */
 internal object SignatureTiming {
-    const val ScreenMillis = 290
+    const val ScreenExitMillis = 100
+    const val ScreenEnterMillis = 180
     const val DockMillis = 315
     const val WordmarkMillis = 670
     const val HeaderMillis = 350

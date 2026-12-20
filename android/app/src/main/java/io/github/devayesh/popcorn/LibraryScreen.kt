@@ -10,8 +10,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -26,14 +24,10 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -101,7 +95,6 @@ internal class LibraryScreen(
     private val saveKey: (String?) -> Unit,
 ) {
     private data class Detail(val film: Film, val series: String?, val episodes: List<Film>)
-    private data class DestinationKey(val page: LibraryPage, val search: Boolean)
     private var darkTheme by mutableStateOf(dark)
     private var themePreference by mutableStateOf(appearance)
     private var brandInFlight by mutableStateOf(launchBrand)
@@ -158,9 +151,6 @@ internal class LibraryScreen(
         val state by model.ui.collectAsStateWithLifecycle()
         val configuration = LocalConfiguration.current
         val useRail = configuration.screenWidthDp >= 640
-        val directionMode = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
-        val navState = DestinationKey(state.page, state.search)
-        val slideDistance = with(LocalDensity.current) { 24.dp.roundToPx() }
         val home = rememberLazyListState()
         val movies = rememberLazyGridState()
         val shows = rememberLazyGridState()
@@ -201,40 +191,32 @@ internal class LibraryScreen(
                             VerticalDivider(color = colors.outlineVariant)
                         }
                         Column(Modifier.weight(1f).fillMaxHeight()) {
-                            AnimatedContent(
-                                targetState = navState,
-                                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
-                                label = "Directional library navigation",
-                                transitionSpec = {
-                                    val sign = targetState.page.ordinal.compareTo(initialState.page.ordinal) * directionMode
-                                    val distance = slideDistance * sign
-                                    val timing = SignatureTiming.ScreenMillis
-                                    (slideInHorizontally(tween(timing)) { distance } + fadeIn(tween(timing))) togetherWith
-                                        (slideOutHorizontally(tween(timing)) { -distance } + fadeOut(tween(170)))
-                                },
+                            CinemaFadeThrough(
+                                destination = state.page,
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
                             ) { route ->
                                 Column(Modifier.fillMaxSize()) {
-                                    if (route.page != LibraryPage.SETTINGS || route.search) {
-                                        if (route.search) {
+                                    if (route != LibraryPage.SETTINGS || state.search) {
+                                        if (state.search) {
                                             CinemaSearchField(state.query, { value -> model.transform { it.copy(query = value) } },
                                                 ::closeSearch, Modifier.fillMaxWidth())
-                                        } else TopBar(route.page, brandInFlight,
+                                        } else TopBar(route, brandInFlight,
                                             { bucket, word -> brandBounds = bucket to word },
                                             onRefresh = refresh, onSearch = { model.transform { it.copy(search = true) } })
                                     }
                                     Box(Modifier.weight(1f).fillMaxWidth()) {
-                                        destinationState.SaveableStateProvider(if (route.search) "search" else route.page.name) {
+                                        destinationState.SaveableStateProvider(if (state.search) "search" else route.name) {
                                             when {
-                                                route.search -> CinemaBrowse(state.films, null, state.query, artwork, tmdb, key,
+                                                state.search -> CinemaBrowse(state.films, null, state.query, artwork, tmdb, key,
                                                     resume, duration, watched, ::openDetail, state = search)
-                                                route.page == LibraryPage.SETTINGS -> ComposeCinemaSettings(themePreference, state.folder, state.message,
+                                                route == LibraryPage.SETTINGS -> ComposeCinemaSettings(themePreference, state.folder, state.message,
                                                     state.films.count { !it.episode }, state.films.count { it.episode },
                                                     key, tmdb, setAppearance, choose, refresh) { next ->
                                                         saveKey(next)
                                                         model.transform { it.copy(revision = it.revision + 1) }
                                                     }
                                                 else -> LibraryRefresh(state.folder != null, state.scanning, refresh) {
-                                                    if (route.page == LibraryPage.HOME) CinemaHome(state.films, state.scanning, state.message,
+                                                    if (route == LibraryPage.HOME) CinemaHome(state.films, state.scanning, state.message,
                                                         artwork, tmdb, key, resume, duration, watched, choose, play,
                                                         onDetails = { openDetail(it) }, state = home)
                                                     else Column(Modifier.fillMaxSize()) {
@@ -242,9 +224,9 @@ internal class LibraryScreen(
                                                             Text(state.message, Modifier.padding(horizontal = 18.dp, vertical = 7.dp),
                                                                 color = colors.error, style = MaterialTheme.typography.bodyMedium)
                                                         }
-                                                        CinemaBrowse(state.films, route.page == LibraryPage.MOVIES, "", artwork, tmdb, key,
+                                                        CinemaBrowse(state.films, route == LibraryPage.MOVIES, "", artwork, tmdb, key,
                                                             resume, duration, watched, ::openDetail,
-                                                            state = if (route.page == LibraryPage.MOVIES) movies else shows, showHeading = false)
+                                                            state = if (route == LibraryPage.MOVIES) movies else shows, showHeading = false)
                                                     }
                                                 }
                                             }
