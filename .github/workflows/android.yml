@@ -12,7 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-preview-${{ github.workflow }}-${{ github.ref }}
+  # Let the previous performance-only validation finish; newer previews supersede one another.
+  group: android-validation-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -42,6 +43,12 @@ jobs:
         run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
       - name: Check desktop and Android palette parity
         run: python3 tools/sync_popcorn_theme.py --check
+      - name: Verify packaging, paired scroll and player pixel probes
+        run: |
+          python3 -m unittest discover -s tools -p 'test_apk_size.py'
+          python3 -m unittest discover -s tools -p 'perf_bench_test.py'
+          python3 -m unittest discover -s tools -p 'test_player_overlay_qa.py'
+          python3 -m unittest discover -s tools -p 'test_package_release.py'
       - name: Test, lint and build
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - name: Confirm public debug APK contains no private onboarding artwork
@@ -120,7 +127,10 @@ jobs:
             --candidate-release app/build/outputs/apk/release/app-release-unsigned.apk \
             --out packaging-evidence/apk-sizes.json
           cat packaging-evidence/apk-sizes.json
+          cp app/build/outputs/apk/release/app-release-unsigned.apk packaging-evidence/popcorn-release-unsigned.apk
           cp app/build/outputs/bundle/release/app-release.aab packaging-evidence/popcorn-release-unsigned.aab
+          cp docs/android-release-notes.md packaging-evidence/RELEASE-NOTES.md
+          (cd packaging-evidence && sha256sum popcorn-release-unsigned.apk popcorn-release-unsigned.aab >SHA256SUMS.txt)
           # Match R8 configuration on both timed arms. The unmodified baseline
           # was built and reported separately above for the actual size delta.
           before="$RUNNER_TEMP/popcorn-perf-before/android"
@@ -208,7 +218,7 @@ jobs:
   android-device:
     runs-on: ubuntu-latest
     needs: build
-    timeout-minutes: 58
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - name: Enable emulator hardware acceleration

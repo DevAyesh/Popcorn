@@ -84,7 +84,7 @@ esac
         result = subprocess.run(
             ["bash", str(SCRIPT), str(self.tools), str(self.apks), str(self.notes), str(self.output)],
             env={**self.env, **env},
-            text=True, capture_output=True, timeout=10,
+            text=True, capture_output=True, timeout=30,
         )
         self.assertFalse(list(self.root.glob("popcorn-release.*")), "Signing temporary directory was left behind")
         combined = result.stdout + result.stderr

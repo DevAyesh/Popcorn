@@ -66,7 +66,7 @@ Flags,IntendedVsync,FrameCompleted,
 
             def inspect_push(action, filename, remote, timeout):
                 self.assertEqual("push", action)
-                self.assertEqual("/sdcard/Download/", remote)
+                self.assertEqual("/sdcard/Download/PopcornBench50-test", remote)
                 self.assertGreater(timeout, 0)
                 folder = Path(filename)
                 a = folder / "a.mp4"
@@ -76,8 +76,17 @@ Flags,IntendedVsync,FrameCompleted,
                 self.assertFalse(os.path.samefile(a, z))
 
             b.adb = mock.Mock(side_effect=inspect_push)
-            b.shell = mock.Mock(return_value="2")
-            b.stage(root, "PopcornBench50-test", [source], ["a.mp4", "Series/Season 1/Episode 01.mp4"])
+            remote = "/sdcard/Download/PopcornBench50-test"
+            b.shell = mock.Mock(side_effect=["", "", f"{remote}/a.mp4\n{remote}/Series/Season 1/Episode 01.mp4\n"])
+            with mock.patch.object(bench.time, "sleep") as sleep:
+                b.stage(root, "PopcornBench50-test", [source], ["a.mp4", "Series/Season 1/Episode 01.mp4"])
+            sleep.assert_called_once_with(.5)
+            self.assertEqual(
+                [mock.call(f"mkdir -p /sdcard/Download && test ! -e {remote}"),
+                 mock.call(f"if test -d {remote}; then find {remote} -type f; fi"),
+                 mock.call(f"if test -d {remote}; then find {remote} -type f; fi")],
+                b.shell.call_args_list,
+            )
             self.assertFalse((root / "PopcornBench50-test").exists())
 
 

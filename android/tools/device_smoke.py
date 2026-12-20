@@ -13,6 +13,7 @@ import shlex
 import shutil
 import struct
 import subprocess
+import sys
 import time
 from tempfile import TemporaryDirectory
 from urllib.parse import quote, unquote
@@ -1246,7 +1247,7 @@ def open_arcane(expected_count):
 
 
 def select_arcane_season(season):
-    tap(scroll_find("Select season"))
+    tap(scroll_find("Select season", attempts=8))
     click(f"Season {season}")
     must("Select season")
 
@@ -1414,20 +1415,64 @@ def find_episode_toolbar(name):
     return scroll_find(name)
 
 
+def assert_episode_toolbar(*, allow_stacked=False):
+    tree = state()
+    selector = first_match(tree, ("Select season",))
+    list_view = first_match(tree, ("List view",))
+    grid_view = first_match(tree, ("Grid view",))
+    if selector is None or list_view is None or grid_view is None:
+        raise RuntimeError("Episode toolbar controls did not appear together")
+    sx1, sy1, sx2, sy2 = bounds(selector)
+    lx1, ly1, lx2, ly2 = bounds(list_view)
+    gx1, gy1, gx2, gy2 = bounds(grid_view)
+    w, h = dimensions()
+    def inside(box):
+        x1, y1, x2, y2 = box
+        return 0 <= x1 < x2 <= w and 0 <= y1 < y2 <= h
+    if not all(inside(box) for box in map(bounds, (selector, list_view, grid_view))):
+        raise RuntimeError("Episode toolbar controls are clipped")
+    if lx2 > gx1:
+        raise RuntimeError("List and grid targets overlap")
+    if allow_stacked and sy2 <= min(ly1, gy1):
+        return  # A purposeful second row is allowed on constrained widths.
+    if sx2 > lx1:
+        raise RuntimeError("Season and layout controls overlap")
+    if max(abs((sy1 + sy2) - (ly1 + ly2)), abs((sy1 + sy2) - (gy1 + gy2))) > h * .02:
+        raise RuntimeError("Season and layout selectors are not vertically centered")
+    if not allow_stacked and w - gx2 > .18 * w:
+        raise RuntimeError("Layout selector is not right aligned")
+
+
+def assert_watch_progress(count):
+    # Use the card's stable accessible count, not the animated number.
+    return scroll_find(f"{count} of 18 watched", attempts=6)
+
+
 def episode_controls_pass():
     open_arcane(18)
     select_arcane_season(2)
+    assert_episode_toolbar()
+    shot("episode-toolbar-dark")
     tap(find_episode_toolbar("List view"))
     tap(scroll_find("Mark Episode 2 watched"))
     scroll_find("Mark Episode 2 unwatched")
     shot("episode-list-watched")
 
+    recording = record_start("episode-layout-list-grid-list", 32)
+    try:
+        time.sleep(.55)
+        tap(find_episode_toolbar("Grid view"))
+        scroll_find("Mark Episode 2 unwatched")
+        shot("episode-grid-watched")
+        tap(scroll_find("Mark Episode 2 unwatched"))
+        scroll_find("Mark Episode 2 watched")
+        shot("episode-grid-unwatched")
+        tap(find_episode_toolbar("List view"))
+        scroll_find("Mark Episode 2 watched")
+        shot("episode-list-after-grid")
+    finally:
+        record_end(recording)
     tap(find_episode_toolbar("Grid view"))
-    scroll_find("Mark Episode 2 unwatched")
-    shot("episode-grid-watched")
-    tap(scroll_find("Mark Episode 2 unwatched"))
-    scroll_find("Mark Episode 2 watched")
-    shot("episode-grid-unwatched")
     details_back()
     open_arcane(18)
     select_arcane_season(2)
@@ -1435,50 +1480,138 @@ def episode_controls_pass():
     if (grid.get("selected") != "true" and grid.get("checked") != "true") or preference(prefs(), "library:episodeGrid") != "true":
         raise RuntimeError("Episode grid preference did not persist after reopening details")
 
-    tap(find_episode_toolbar("Season watched status"))
+    tap(find_episode_toolbar("Manage season"))
     click("Mark all watched")
-    must("9 watched", contains=True)
-    tap(find_episode_toolbar("Season watched status"))
+    must("9 episodes · 9 watched")
+    tap(find_episode_toolbar("Manage season"))
     click("Mark all unwatched")
-    must("0 watched", contains=True)
+    must("9 episodes · 0 watched")
     tap(find_episode_toolbar("List view"))
     details_back()
-    record_result("validated", "Season picker, list/grid persistence, isolated episode watched action and confirmed local season bulk changes")
+    record_result("validated", "Episode toolbar placement, layout choice persisted, individual episode and season controls")
 
-    # Start from a mixed series: clear all, mark a single episode, then
-    # verify a partial series still offers the series-wide watched action.
+    # Keep the fixture deterministic even if an earlier playback reached the end.
     open_arcane(18)
-    undo = find(("Mark series unwatched",), seconds=3, clickable=True)
-    if undo is not None:
-        tap(undo)
-    click("Mark series watched", clickable=True)
-    must("Mark series unwatched", clickable=True)
-    shot("series-toggle-watched")
-    click("Mark series unwatched", clickable=True)
-    must("Mark series watched", clickable=True)
-    shot("series-toggle-unwatched")
     select_arcane_season(1)
-    must("0 watched", contains=True)
+    tap(find_episode_toolbar("Manage season"))
+    click("Mark all unwatched")
+    must("9 episodes · 0 watched")
+    details_back()
+    open_arcane(18)
+    assert_watch_progress(0)
+    shot("series-progress-empty")
+    select_arcane_season(1)
     tap(scroll_find("Mark The First Fixture watched", "Mark Episode 1 watched"))
     scroll_find("Mark The First Fixture unwatched", "Mark Episode 1 unwatched")
     details_back()
     open_arcane(18)
-    click("Mark series watched", clickable=True)
-    must("Mark series unwatched", clickable=True)
+    assert_watch_progress(1)
+    shot("series-progress-partial")
+    before = resume_values(prefs())
+
+    action = must("Mark all")
+    recording = record_start("series-progress-fill-and-undo", 28)
+    try:
+        time.sleep(.55)
+        tap(action)
+        shot("series-progress-fill-intermediate-candidate")
+        must("18 of 18 watched")
+        shot("series-progress-complete")
+        click("Undo", seconds=8)
+        must("1 of 18 watched")
+        shot("series-progress-undo-partial")
+    finally:
+        record_end(recording)
+    if resume_values(prefs()) != before:
+        raise RuntimeError("Series bulk mark and undo changed a saved playback position")
+
     select_arcane_season(1)
-    must("9 watched", contains=True)
-    select_arcane_season(2)
-    must("9 watched", contains=True)
+    must("9 episodes · 1 watched")
+    scroll_find("Mark The First Fixture unwatched", "Mark Episode 1 unwatched")
     details_back()
     open_arcane(18)
-    click("Mark series unwatched", clickable=True)
-    must("Mark series watched", clickable=True)
-    select_arcane_season(1)
-    must("0 watched", contains=True)
     select_arcane_season(2)
-    must("0 watched", contains=True)
+    must("9 episodes · 0 watched")
     details_back()
-    record_result("validated", "One-tap series icon handles mixed status, persists across reopen, and marks or unmarks both local seasons without a dialog")
+    force_stop()
+    start_app()
+    must("Home tab")
+    open_arcane(18)
+    assert_watch_progress(1)
+    shot("series-progress-persisted")
+    record_result("validated", "Series mark-all and Undo restore the exact mixed state and preserve resume positions after restart")
+
+    click("Mark all")
+    must("18 of 18 watched")
+    details_back()
+    open_arcane(18)
+    assert_watch_progress(18)
+    recording = record_start("series-progress-mark-unwatched", 23)
+    try:
+        time.sleep(.55)
+        click("Mark unwatched")
+        must("Mark series unwatched?", seconds=10)
+        shot("series-progress-unwatch-confirmation")
+        click("Mark unwatched")
+        must("0 of 18 watched")
+        shot("series-progress-unwatch-committed")
+    finally:
+        record_end(recording)
+    if resume_values(prefs()) != before:
+        raise RuntimeError("Explicit series unwatch changed a saved playback position")
+    details_back()
+    open_arcane(18)
+    select_arcane_season(1)
+    must("9 episodes · 0 watched")
+    select_arcane_season(2)
+    must("9 episodes · 0 watched")
+    details_back()
+
+    # Return through the real refresh entry point and verify completed state is
+    # not a dialog-local animation state, then capture the light theme too.
+    settings_mode("Light")
+    tap(scroll_find("Refresh library"))
+    must("0 movies · 18 episodes", seconds=26)
+    open_arcane(18)
+    assert_watch_progress(0)
+    shot("series-progress-light")
+    select_arcane_season(2)
+    assert_episode_toolbar()
+    shot("episode-toolbar-light")
+    details_back()
+    record_result("validated", "Whole-series unwatch requires confirmation, covers both local seasons, and persists after rescan; light and dark screenshots captured")
+
+
+def episode_toolbar_responsive_pass():
+    profiles = (
+        ("compact-font200", "640x1280", 320, 0, "2.0"),
+        ("large-font150", "1080x2400", 360, 0, "1.5"),
+        ("tablet", "1280x1600", 240, 0, "1.0"),
+        ("landscape", "1080x2400", 440, 1, "1.0"),
+    )
+    try:
+        for label, size, density, rotation, font in profiles:
+            shell("wm", "size", size)
+            shell("wm", "density", str(density))
+            shell("settings", "put", "system", "font_scale", font)
+            shell("settings", "put", "system", "user_rotation", str(rotation))
+            shell("wm", "user-rotation", "lock", str(rotation))
+            wait_for_rotation(rotation, "episode toolbar " + label)
+            open_arcane(18)
+            select_arcane_season(2)
+            if find(("Grid view",), seconds=3) is None:
+                swipe_vertical(start=.72, finish=.57)
+            assert_episode_toolbar(allow_stacked=True)
+            shot("episode-toolbar-" + label)
+            details_back()
+    finally:
+        shell("wm", "size", "reset")
+        shell("wm", "density", "reset")
+        shell("settings", "put", "system", "font_scale", "1.0")
+        shell("settings", "put", "system", "user_rotation", "0")
+        shell("wm", "user-rotation", "lock", "0")
+        wait_for_rotation(0, "episode toolbar cleanup")
+    record_result("validated", "Episode toolbar remained inside compact 200%-font, large, tablet and landscape layouts")
 
 
 def tab_swipe_pass():
@@ -1587,6 +1720,8 @@ def aspect_fixture_pass():
     if ffmpeg is None:
         record_result("not_captured", "Four player aspect-ratio renders", "ffmpeg is unavailable on this test runner")
         return
+    from player_overlay_qa import player_overlay_pass, wide_overlay_input
+
     directory = "PopcornAspectQA"
     # Select a child of the last granted tree through the real SAF picker.
     # Stage these only after the TV assertions to keep the TV counts exact.
@@ -1608,8 +1743,9 @@ def aspect_fixture_pass():
                            "-c:a", "aac", "-c:s", "mov_text",
                            "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=spa",
                            "-metadata:s:s:0", "language=eng"]
+            video_input = wide_overlay_input(width, height) if title == "Wide HD" else f"testsrc2=size={width}x{height}:rate=15"
             subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error",
-                            "-f", "lavfi", "-i", f"testsrc2=size={width}x{height}:rate=15",
+                            "-f", "lavfi", "-i", video_input,
                             *streams, "-t", "16", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                             "-movflags", "+faststart", str(target)],
                            check=True, timeout=30)
@@ -1636,6 +1772,7 @@ def aspect_fixture_pass():
         assert_fullscreen_video_bounds()
         shot("player-aspect-fit-" + title.lower().replace(" ", "-"))
         if title == "Wide HD":
+            player_overlay_pass(sys.modules[__name__])
             play_control("Playback options")
             click("Audio tracks")
             click("Spanish")
@@ -1650,6 +1787,8 @@ def aspect_fixture_pass():
             must("English, selected")
             shot("player-subtitle-track-selected")
             key(4)
+            time.sleep(.4)
+            shot("player-subtitle-with-clear-controls")
             record_result("validated", "Media3 selected a distinct Spanish audio track and an English embedded subtitle in a real local clip")
         if title == "Cinema Scope":
             play_control("Playback options")
@@ -1715,7 +1854,8 @@ def main():
             nested_library_pass()
             grouped_home_pass()
             nested_metadata_pass()
-            motion_clip("episode-season-layout-watched", 90, episode_controls_pass)
+            episode_controls_pass()
+            episode_toolbar_responsive_pass()
             aspect_fixture_pass()
         clean_install_onboarding(args.apk)
     except Exception as error:
