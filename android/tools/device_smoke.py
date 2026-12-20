@@ -885,7 +885,7 @@ def signature_refresh_pass():
     must("Continue watching")
     probe = "Motion Refresh Probe.mp4"
     label = "Motion Refresh Probe, Movie"
-    push_media({probe: fixture_files()["coastal-signal.mp4"]})
+    push_media({probe: fixture_files()["Coastal Signal.mp4"]})
     width, height = dimensions()
     x, y = width // 2, int(height * .22)
     gap = max(32, min(65, int(height * .027)))
