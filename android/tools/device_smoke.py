@@ -1445,6 +1445,41 @@ def episode_controls_pass():
     details_back()
     record_result("validated", "Season picker, list/grid persistence, isolated episode watched action and confirmed local season bulk changes")
 
+    # Start from a mixed series: clear all, mark a single episode, then
+    # verify a partial series still offers the series-wide watched action.
+    open_arcane(18)
+    undo = find(("Mark series unwatched",), seconds=3, clickable=True)
+    if undo is not None:
+        tap(undo)
+    click("Mark series watched", clickable=True)
+    must("Mark series unwatched", clickable=True)
+    shot("series-toggle-watched")
+    click("Mark series unwatched", clickable=True)
+    must("Mark series watched", clickable=True)
+    shot("series-toggle-unwatched")
+    select_arcane_season(1)
+    must("0 watched", contains=True)
+    tap(scroll_find("Mark The First Fixture watched", "Mark Episode 1 watched"))
+    scroll_find("Mark The First Fixture unwatched", "Mark Episode 1 unwatched")
+    details_back()
+    open_arcane(18)
+    click("Mark series watched", clickable=True)
+    must("Mark series unwatched", clickable=True)
+    select_arcane_season(1)
+    must("9 watched", contains=True)
+    select_arcane_season(2)
+    must("9 watched", contains=True)
+    details_back()
+    open_arcane(18)
+    click("Mark series unwatched", clickable=True)
+    must("Mark series watched", clickable=True)
+    select_arcane_season(1)
+    must("0 watched", contains=True)
+    select_arcane_season(2)
+    must("0 watched", contains=True)
+    details_back()
+    record_result("validated", "One-tap series icon handles mixed status, persists across reopen, and marks or unmarks both local seasons without a dialog")
+
 
 def dock_press_capture_pass():
     # UIAutomator waits for a settled hierarchy, so intermediate-frame

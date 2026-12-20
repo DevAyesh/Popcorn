@@ -279,15 +279,13 @@ internal fun ComposeCinemaDetails(
                                     val genres = metadata?.genres.orEmpty().filter(String::isNotBlank)
                                     if (genres.isNotEmpty()) DetailNote(genres.joinToString("  ·  "))
                                 }
-                                if (!isSeries) {
+                                if (isSeries && episodes.isNotEmpty()) {
+                                    val allWatched = episodes.all(isWatched)
+                                    WatchedCheck(allWatched, "series", {
+                                        onWatched(episodes, !allWatched)
+                                    })
+                                } else if (!isSeries) {
                                     WatchedCheck(isWatched(film), title, { onWatched(listOf(film), !isWatched(film)) })
-                                }
-                            }
-                            if (isSeries && episodes.isNotEmpty()) {
-                                OutlinedButton(onClick = { watchScope = title to episodes },
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    shape = RoundedCornerShape(12.dp)) {
-                                    Text("Series watched status")
                                 }
                             }
                             if (position > 0) {
