@@ -44,6 +44,16 @@ jobs:
         run: python3 tools/sync_popcorn_theme.py --check
       - name: Test, lint and build
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Confirm public debug APK contains no private onboarding artwork
+        run: |
+          python3 - <<'PY_APK'
+          from zipfile import ZipFile
+          with ZipFile("app/build/outputs/apk/debug/app-debug.apk") as apk:
+              blocked = [name for name in apk.namelist()
+                         if name == "assets/artwork.json" or name.startswith("assets/onboarding/")]
+              if blocked:
+                  raise SystemExit("Private onboarding overlay must not appear in CI APKs")
+          PY_APK
       - name: Build pinned before APK with the same debug signer
         run: |
           git worktree add --detach "$RUNNER_TEMP/popcorn-android-before" "$POPCORN_ANDROID_BASELINE_SHA"
@@ -76,7 +86,7 @@ jobs:
   android-device:
     runs-on: ubuntu-latest
     needs: build
-    timeout-minutes: 48
+    timeout-minutes: 58
     steps:
       - uses: actions/checkout@v4
       - name: Enable emulator hardware acceleration

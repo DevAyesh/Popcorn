@@ -425,7 +425,7 @@ def capture_launch():
     for frame in range(1, 6):
         shot(f"after-02-launch-frame-{frame}")
         time.sleep(0.12)
-    must("Home tab")
+    must("Home tab", "Explore first")
     record_end(recording)
     shell("settings", "put", "global", "animator_duration_scale", "1")
 
@@ -447,6 +447,8 @@ def after_start(candidate, old):
                 raise RuntimeError("Installed upgrade did not preserve resume position")
         record_result("validated", "Same-signer APK upgrade preserved SAF folder, light theme and playback history")
     else:
+        if find(("Explore first",), seconds=8) is not None:
+            click("Explore first")
         must("Your library is empty", "Choose folder")
         shot("after-17-empty")
         choose_media_folder()
@@ -920,13 +922,60 @@ def recovery_pass():
     record_result("not_captured", "Loading-state visual proof", "Refresh candidate captured, but transient scanning may have already completed; inspect image")
 
 
-def clean_install_empty():
-    # This suite runs exclusively on a disposable CI emulator.
-    shell("pm", "clear", PACKAGE)
-    start_app()
-    must("Your library is empty", "Choose folder")
+def clean_install_onboarding(candidate):
+    # Use a genuine new package install; pm clear retains Android's upgrade timestamps.
+    set_airplane(True)
+    for theme, night_mode in (("light", "no"), ("dark", "yes")):
+        adb("uninstall", PACKAGE)
+        adb("install", str(candidate))
+        shell("cmd", "uimode", "night", night_mode)
+
+        def first_launch():
+            start_app(wait=False)
+            must("Your library, ready to play.", seconds=22)
+            must("Get started")
+            shot(f"onboarding-{theme}-welcome")
+
+        motion_clip(f"onboarding-{theme}-first-launch", 14, first_launch)
+        if theme == "light":
+            click("Explore first")
+            must("Your library is empty", "Choose folder")
+            if preference(prefs(), "onboarding_step_v1") != "done":
+                raise RuntimeError("Explore first did not persist onboarding completion")
+            key(3)
+            start_app()
+            must("Home tab")
+            if find(("Explore first",), seconds=3) is not None:
+                raise RuntimeError("Welcome replayed during warm resume")
+            force_stop()
+
+            def cold_return():
+                start_app(wait=False)
+                must("Home tab", seconds=20)
+                shot("onboarding-return-home")
+
+            motion_clip("onboarding-return-launch", 12, cold_return)
+            if find(("Explore first",), seconds=4) is not None:
+                raise RuntimeError("Completed install replayed onboarding")
+        else:
+            click("Get started")
+            must("Bring your library to life.")
+            shot("onboarding-dark-folder")
+            click("Choose folder")
+            must("Use this folder", "New folder", "Sort by...", seconds=14)
+            key(4)
+            must("Bring your library to life.")
+            if preference(prefs(), "folder") is not None:
+                raise RuntimeError("Cancelled picker changed the media grant")
+            force_stop()
+            start_app()
+            must("Bring your library to life.")
+            click("Skip for now")
+            # The optional step must provide a direct way to finish offline.
+            click("Skip for now", "Go to Home", "Continue to Home", "Not now")
+            must("Your library is empty", "Choose folder")
     shot("after-17-empty")
-    record_result("validated", "Fresh install empty library and recovery action")
+    record_result("validated", "Fresh offline onboarding in light and dark; Explore first, warm/cold return, picker cancellation and restored optional setup")
 
 
 def best_effort_reset():
@@ -1169,8 +1218,13 @@ def open_arcane(expected_count):
     if f"2 seasons · {expected_count} episodes" not in facts:
         raise RuntimeError(f"Wrong series/season grouping for {expected_count} local episodes: {facts}")
     tap(card)
-    scroll_find("Season 1")
-    scroll_find("Season 2")
+    must("Series")
+
+
+def select_arcane_season(season):
+    tap(scroll_find("Select season"))
+    click(f"Season {season}")
+    must("Select season")
 
 
 def seek_fraction(fraction):
@@ -1220,7 +1274,7 @@ def nested_library_pass():
     choose_media_folder(directory, parent="PopcornQA")
     open_arcane(6)
     for season in (1, 2):
-        tap(scroll_find(f"Season {season}"))
+        select_arcane_season(season)
         for episode in (1, 2, 3):
             scroll_find(f"Play Episode {episode}")
         shot(f"nested-six-season-{season}")
@@ -1230,7 +1284,7 @@ def nested_library_pass():
     # Reopen to reset transient scroll position, keeping the same document grant.
     details_back()
     open_arcane(6)
-    tap(scroll_find("Season 1"))
+    select_arcane_season(1)
     motion_clip("nested-episode-continuity", 54, nested_playback_pass)
     details_back()
 
@@ -1253,14 +1307,46 @@ def nested_library_pass():
     for season in (1, 2):
         # Scroll near the season buttons again instead of assuming their
         # screen coordinates remain fixed after viewing the later episodes.
-        tap(scroll_find(f"Season {season}"))
+        select_arcane_season(season)
         scroll_find("Play Episode 9", attempts=5)
         shot(f"nested-eighteen-season-{season}")
         if season == 1:
             details_back()
             open_arcane(18)
     details_back()
-    record_result("validated", "Real SAF picker: one nested show with two seasons, six local episodes, then eighteen after refresh; local season/episode search")
+    open_arcane(18)
+    select_arcane_season(1)
+    tap(scroll_find("Play Episode 9"))
+    settle_paused()
+    play_control("Next episode")
+    settle_paused()
+    must("S02E01", contains=True)
+    shot("nested-eighteen-next-season")
+    play_control("Back to library")
+    must("Series")
+    details_back()
+    record_result("validated", "Real SAF picker: one nested show with two seasons, six local episodes, then eighteen after refresh; local season/episode search and Next crossed S01E09 to S02E01")
+
+
+def grouped_home_pass():
+    click("Home tab")
+    heading = scroll_find("Recently modified")
+    label = "Arcane, TV series, 18 local episodes"
+    card = must(label, prefix=True)
+    tree = state()
+    matches = [
+        node for node in tree.iter("node") if node.get("enabled") == "true"
+        and any(value.casefold().startswith("arcane, tv series") for value in labels(node))
+    ]
+    if len(matches) != 1 or not bounds(heading)[1] < bounds(card)[1]:
+        raise RuntimeError(f"Expected one Arcane series card under Recently modified, found {len(matches)}")
+    shot("nested-recently-modified-one-series")
+    tap(card)
+    must("18 local episodes")
+    select_arcane_season(2)
+    scroll_find("Play Episode 9")
+    details_back()
+    record_result("validated", "Recently modified showed one Arcane series card opening 18 local episodes across two seasons")
 
 
 def nested_metadata_pass():
@@ -1272,8 +1358,8 @@ def nested_metadata_pass():
         (2, "8.6", "The Second Fixture", "QA Season Two"),
     ):
         open_arcane(18)
-        scroll_find("TMDB 9.1", contains=True)
-        tap(scroll_find(f"Season {season}"))
+        must("TMDB 9.1", contains=True)
+        select_arcane_season(season)
         scroll_find(season_name)
         scroll_find(f"TMDB {score}", contains=True)
         shot(f"nested-metadata-season-{season}-episode-row")
@@ -1292,6 +1378,48 @@ def nested_metadata_pass():
         details_back()
         details_back()
     record_result("validated", "Offline scoped TMDB fixture: series 9.1; season-specific headings; distinct 7.4 and 8.6 episode row/detail scores; missing IMDb ID not fabricated")
+
+
+def find_episode_toolbar(name):
+    for _ in range(3):
+        control = find((name,), seconds=3)
+        if control is not None:
+            return control
+        # Episode cards may have scrolled the controls above the viewport.
+        swipe_vertical(start=.34, finish=.80)
+    return scroll_find(name)
+
+
+def episode_controls_pass():
+    open_arcane(18)
+    select_arcane_season(2)
+    tap(find_episode_toolbar("List view"))
+    tap(scroll_find("Mark Episode 2 watched"))
+    scroll_find("Mark Episode 2 unwatched")
+    shot("episode-list-watched")
+
+    tap(find_episode_toolbar("Grid view"))
+    scroll_find("Mark Episode 2 unwatched")
+    shot("episode-grid-watched")
+    tap(scroll_find("Mark Episode 2 unwatched"))
+    scroll_find("Mark Episode 2 watched")
+    shot("episode-grid-unwatched")
+    details_back()
+    open_arcane(18)
+    select_arcane_season(2)
+    grid = find_episode_toolbar("Grid view")
+    if (grid.get("selected") != "true" and grid.get("checked") != "true") or preference(prefs(), "library:episodeGrid") != "true":
+        raise RuntimeError("Episode grid preference did not persist after reopening details")
+
+    tap(find_episode_toolbar("Season watched status"))
+    click("Mark all watched")
+    must("9 watched", contains=True)
+    tap(find_episode_toolbar("Season watched status"))
+    click("Mark all unwatched")
+    must("0 watched", contains=True)
+    tap(find_episode_toolbar("List view"))
+    details_back()
+    record_result("validated", "Season picker, list/grid persistence, isolated episode watched action and confirmed local season bulk changes")
 
 
 def dock_press_capture_pass():
@@ -1451,9 +1579,11 @@ def main():
         display_pass()
         if args.android_refinement:
             nested_library_pass()
+            grouped_home_pass()
             nested_metadata_pass()
+            motion_clip("episode-season-layout-watched", 90, episode_controls_pass)
             aspect_fixture_pass()
-        clean_install_empty()
+        clean_install_onboarding(args.apk)
     except Exception as error:
         record_result("not_captured", "Suite interrupted", str(error))
         try:
