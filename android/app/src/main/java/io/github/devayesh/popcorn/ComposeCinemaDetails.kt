@@ -158,7 +158,7 @@ internal fun ComposeCinemaDetails(
             duration = SnackbarDuration.Indefinite,
         )
         if (result == SnackbarResult.ActionPerformed) onUndoSeriesWatched(undo)
-        pendingSeriesUndo = null
+        if (pendingSeriesUndo == undo) pendingSeriesUndo = null
     }
     val opacity = remember { Animatable(1f) }
     val offset = remember { Animatable(0f) }
@@ -211,7 +211,7 @@ internal fun ComposeCinemaDetails(
             confirmButton = {
                 TextButton(onClick = {
                     confirmSeriesUnwatch = false
-                    pendingSeriesUndo = onSeriesWatched(localEpisodes, false)
+                    onSeriesWatched(localEpisodes, false)?.let { pendingSeriesUndo = it }
                 }) { Text("Mark unwatched") }
             },
             dismissButton = { TextButton(onClick = { confirmSeriesUnwatch = false }) { Text("Cancel") } },
@@ -330,7 +330,7 @@ internal fun ComposeCinemaDetails(
                             if (isSeries && localEpisodes.isNotEmpty()) {
                                 SeriesWatchProgress(
                                     watched = seriesWatchedCount, total = localEpisodes.size, seasons = seasons.size,
-                                    onMarkAll = { pendingSeriesUndo = onSeriesWatched(localEpisodes, true) },
+                                    onMarkAll = { onSeriesWatched(localEpisodes, true)?.let { pendingSeriesUndo = it } },
                                     onConfirmUnwatch = { confirmSeriesUnwatch = true },
                                 )
                             }
