@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -37,6 +38,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
 
 /** A Compose destination above the browse shell. Local media is available without an account/key. */
@@ -91,22 +95,20 @@ internal fun ComposeCinemaDetails(
     val isSeries = seriesTitle != null
     val position = resumeAt(film).coerceAtLeast(0L)
     val duration = durationOf(film).coerceAtLeast(0L)
-    var response by remember(film.uri, savedKey, isSeries, tmdb) {
+    val revision by tmdb.revision.collectAsStateWithLifecycle()
+    var response by remember(film.uri, film.identity, savedKey, isSeries, tmdb, revision) {
         mutableStateOf<TmdbClient.Response<TmdbClient.Metadata>?>(null)
     }
     var retry by remember(film.uri, savedKey) { mutableIntStateOf(0) }
-    DisposableEffect(film.uri, film.name, isSeries, savedKey, tmdb, retry) {
-        var active = true
-        if (!savedKey.isNullOrBlank()) {
-            response = null
-            tmdb.find(film, savedKey) { if (active) response = it }
-        }
-        onDispose { active = false }
+    var fixMatch by rememberSaveable(film.uri.toString()) { mutableStateOf(false) }
+    DisposableEffect(film.uri, film.identity, isSeries, savedKey, tmdb, retry, revision) {
+        val receive: (TmdbClient.Response<TmdbClient.Metadata>) -> Unit = { response = it }
+        val cancel = if (savedKey != null && isSeries) tmdb.findSeries(film, savedKey, receive)
+            else if (savedKey != null) tmdb.find(film, savedKey, receive) else null
+        onDispose { cancel?.invoke() }
     }
-    // A series can reuse an available episode's artwork, but never its rating, title, or IMDb link.
-    val artMetadata = response?.value
-    val metadata = if (isSeries) null else artMetadata
-    val title = seriesTitle ?: metadata?.title?.takeIf(String::isNotBlank)
+    val metadata = response?.value
+    val title = metadata?.title?.takeIf(String::isNotBlank) ?: seriesTitle
         ?: episodeInfo?.episodeTitle?.takeIf(String::isNotBlank) ?: film.title
     val type = if (isSeries) "Series" else if (film.episode) "Episode" else "Movie"
     var fileOpen by rememberSaveable(film.uri.toString()) { mutableStateOf(false) }
@@ -121,6 +123,19 @@ internal fun ComposeCinemaDetails(
             compareBy<Film> { LibraryRules.episodeInfo(it.name)?.number ?: Int.MAX_VALUE }
                 .thenBy { it.title.lowercase(Locale.ROOT) }
         )
+    }
+
+    val selectedSeasonNumber = seasons.getOrNull(activeSeason)?.key
+    var seasonMetadata by remember(film.identity.matchScope, selectedSeasonNumber, savedKey, revision) {
+        mutableStateOf<TmdbClient.Metadata?>(null)
+    }
+    DisposableEffect(film.identity.matchScope, selectedSeasonNumber, savedKey, tmdb, revision) {
+        val cancel = if (isSeries && selectedSeasonNumber != null && savedKey != null)
+            tmdb.findSeason(film, selectedSeasonNumber, savedKey) { seasonMetadata = it.value } else null
+        onDispose { cancel?.invoke() }
+    }
+    if (fixMatch && savedKey != null) {
+        TmdbMatchDialog(film, savedKey, tmdb, response?.manual == true) { fixMatch = false }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
@@ -150,7 +165,7 @@ internal fun ComposeCinemaDetails(
                 ) {
                     item("hero") {
                         Box(Modifier.fillMaxWidth().height(heroHeight)) {
-                            DetailsArtwork(film, artwork, artMetadata?.backdrop, Modifier.fillMaxSize())
+                            DetailsArtwork(film, artwork, metadata?.backdrop, Modifier.fillMaxSize())
                             Box(
                                 Modifier.fillMaxSize().background(
                                     Brush.verticalGradient(
@@ -177,7 +192,7 @@ internal fun ComposeCinemaDetails(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
-                                artMetadata?.poster?.let { bitmap ->
+                                metadata?.poster?.let { bitmap ->
                                     Image(
                                         bitmap = remember(bitmap) { bitmap.asImageBitmap() },
                                         contentDescription = null,
@@ -194,16 +209,16 @@ internal fun ComposeCinemaDetails(
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.semantics { heading() },
                                     )
-                                    if (!isSeries) {
-                                        val attrs = listOfNotNull(
-                                            metadata?.year?.takeIf(String::isNotBlank),
-                                            metadata?.rating?.let(TmdbQuery::scoreLabel),
-                                            metadata?.runtimeMinutes?.takeIf { it > 0 }?.let { "$it min" },
-                                        )
-                                        if (attrs.isNotEmpty()) DetailNote(attrs.joinToString("  ·  "))
-                                        val genres = metadata?.genres.orEmpty().filter(String::isNotBlank)
-                                        if (genres.isNotEmpty()) DetailNote(genres.joinToString("  ·  "))
-                                    }
+                                    val attrs = listOfNotNull(
+                                        if (!isSeries && film.episode) metadata?.airDate?.takeIf(String::isNotBlank)
+                                            ?: metadata?.year?.takeIf(String::isNotBlank)
+                                        else metadata?.year?.takeIf(String::isNotBlank),
+                                        metadata?.rating?.let(TmdbQuery::scoreLabel),
+                                        metadata?.runtimeMinutes?.let { "$it min" },
+                                    )
+                                    if (attrs.isNotEmpty()) DetailNote(attrs.joinToString("  ·  "))
+                                    val genres = metadata?.genres.orEmpty().filter(String::isNotBlank)
+                                    if (genres.isNotEmpty()) DetailNote(genres.joinToString("  ·  "))
                                 }
                             }
                             if (!isSeries && isWatched(film)) DetailNote("Watched")
@@ -254,7 +269,7 @@ internal fun ComposeCinemaDetails(
                             }
                         }
                     }
-                    if (!isSeries && !savedKey.isNullOrBlank()) {
+                    if (!savedKey.isNullOrBlank()) {
                         item("metadata") {
                             Column(Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp)) {
                                 when {
@@ -268,6 +283,10 @@ internal fun ComposeCinemaDetails(
                                     }
                                 }
                                 if (metadata != null) DetailNote("Metadata provided by TMDB")
+                                if (response?.manual == true) DetailNote("Manually matched")
+                                if (isSeries || !film.episode || film.seriesKey == null) {
+                                    TextButton(onClick = { fixMatch = true }) { Text("Fix match") }
+                                }
                             }
                         }
                     }
@@ -275,11 +294,13 @@ internal fun ComposeCinemaDetails(
                         item("episodes") {
                             DetailSection("Episodes") {
                                 DetailSeasonTabs(seasons.map { it.key }, activeSeason) { selectedSeason = it }
+                                DetailNote("${orderedEpisodes.size} local ${if (orderedEpisodes.size == 1) "episode" else "episodes"}")
+                                seasonMetadata?.let { SeasonMetadata(it) }
                             }
                         }
                         items(orderedEpisodes, key = { "episode:${it.uri}" }) { episode ->
                             Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                                DetailEpisodeRow(episode, artwork, resumeAt, durationOf, isWatched, onEpisode, onPlay)
+                                DetailEpisodeRow(episode, artwork, tmdb, savedKey, resumeAt, durationOf, isWatched, onEpisode, onPlay)
                             }
                         }
                     }
@@ -412,9 +433,108 @@ private fun DetailSeasonTabs(seasons: List<Int?>, activeIndex: Int, onSelect: (I
 }
 
 @Composable
+private fun SeasonMetadata(metadata: TmdbClient.Metadata) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        metadata.poster?.let { poster ->
+            Image(remember(poster) { poster.asImageBitmap() }, null, Modifier.width(54.dp)
+                .aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            if (metadata.title.isNotBlank()) Text(metadata.title, style = MaterialTheme.typography.titleSmall)
+            if (metadata.airDate.isNotBlank()) DetailNote("Aired ${metadata.airDate}")
+            if (metadata.description.isNotBlank()) {
+                Text(metadata.description, style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TmdbMatchDialog(film: Film, key: String, tmdb: TmdbClient, canReset: Boolean, onDismiss: () -> Unit) {
+    var query by rememberSaveable(film.identity.matchScope) { mutableStateOf(TmdbQuery.fromFilm(film).text) }
+    var submitted by remember { mutableStateOf("") }
+    var attempt by remember { mutableIntStateOf(0) }
+    var result by remember { mutableStateOf<TmdbClient.Response<List<TmdbClient.ManualCandidate>>?>(null) }
+    var selectedId by remember { mutableStateOf<Int?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(submitted, attempt, film.identity.matchScope, key) {
+        var live = true
+        if (attempt > 0) tmdb.manualCandidates(film, submitted, key) { if (live) result = it }
+        onDispose { live = false }
+    }
+    fun save(id: Int?) {
+        saving = true
+        note = null
+        tmdb.setManualMatch(film, id) { response ->
+            saving = false
+            if (response.value == true) onDismiss() else note = response.note
+        }
+    }
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("Fix match") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (film.episode) "Choose a series to apply it to all local seasons in this group."
+                    else "Choose the TMDB movie that matches this file.")
+                OutlinedTextField(query, { query = it.take(160) }, label = { Text("Title") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !saving)
+                TextButton(onClick = {
+                    result = null
+                    selectedId = null
+                    submitted = query.trim()
+                    attempt++
+                }, enabled = !saving && query.isNotBlank()) { Text("Search TMDB") }
+                when {
+                    result == null && attempt > 0 -> DetailNote("Searching…")
+                    result?.note != null -> DetailNote(result?.note.orEmpty())
+                    result?.value?.isEmpty() == true -> DetailNote("No matches found.")
+                }
+                val choices = result?.value.orEmpty()
+                if (choices.isNotEmpty()) {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
+                        items(choices, key = { it.result.id }) { item ->
+                            val candidate = item.result
+                            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                .clickable(role = Role.RadioButton, enabled = !saving) { selectedId = candidate.id }
+                                .semantics { selected = selectedId == candidate.id }.padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                RadioButton(selectedId == candidate.id, onClick = null, enabled = !saving)
+                                item.poster?.let { poster ->
+                                    Image(remember(poster) { poster.asImageBitmap() }, null, Modifier.width(32.dp)
+                                        .aspectRatio(2f / 3f).clip(RoundedCornerShape(4.dp)),
+                                        contentScale = ContentScale.Crop)
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(candidate.title, style = MaterialTheme.typography.titleSmall)
+                                    candidate.year?.let { DetailNote(it.toString()) }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (canReset) TextButton(onClick = { save(null) }, enabled = !saving) { Text("Reset manual match") }
+                note?.let { DetailNote(it) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { selectedId?.let(::save) }, enabled = !saving && selectedId != null) {
+                Text("Apply match")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel") } },
+    )
+}
+
+@Composable
 private fun DetailEpisodeRow(
     episode: Film,
     artwork: VideoArtwork,
+    tmdb: TmdbClient,
+    savedKey: String?,
     resumeAt: (Film) -> Long,
     durationOf: (Film) -> Long,
     isWatched: (Film) -> Boolean,
@@ -425,10 +545,12 @@ private fun DetailEpisodeRow(
     val info = remember(episode.name) { LibraryRules.episodeInfo(episode.name) }
     val position = resumeAt(episode).coerceAtLeast(0L)
     val duration = durationOf(episode).coerceAtLeast(0L)
-    val episodeTitle = info?.episodeTitle ?: episode.title
+    val metadata = rememberCinemaMetadata(episode, tmdb, savedKey)
+    val episodeTitle = metadata?.title?.takeIf(String::isNotBlank) ?: info?.episodeTitle ?: episode.title
     val facts = listOfNotNull(
         info?.let { "Episode ${it.number}" },
-        duration.takeIf { it > 0 }?.let(::detailTime),
+        duration.takeIf { it > 0 }?.let(::detailTime) ?: metadata?.runtimeMinutes?.let { "$it min" },
+        metadata?.rating?.let(TmdbQuery::scoreLabel),
         if (isWatched(episode)) "Watched" else position.takeIf { it > 0 }?.let { "Resume at ${detailTime(it)}" }
     )
     Column {
@@ -441,7 +563,7 @@ private fun DetailEpisodeRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 DetailsArtwork(
-                    episode, artwork, null, Modifier.width(72.dp).aspectRatio(16f / 9f)
+                    episode, artwork, metadata?.backdrop, Modifier.width(72.dp).aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(6.dp)),
                 )
                 Column(Modifier.weight(1f)) {

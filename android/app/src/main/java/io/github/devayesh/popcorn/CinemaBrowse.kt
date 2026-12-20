@@ -70,18 +70,27 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
 
 /** Bridge the already bounded, main-thread callback catalog to a visible composable's lifecycle. */
 @Composable
-internal fun rememberCinemaMetadata(film: Film, tmdb: TmdbClient, savedKey: String?): TmdbClient.Metadata? {
-    var result by remember(film.uri, film.name, tmdb, savedKey) { mutableStateOf<TmdbClient.Metadata?>(null) }
-    DisposableEffect(film.uri, film.name, tmdb, savedKey) {
-        var active = true
-        if (savedKey != null) tmdb.find(film, savedKey) { response ->
-            if (active) result = response.value
+internal fun rememberCinemaMetadata(
+    film: Film, tmdb: TmdbClient, savedKey: String?, series: Boolean = false,
+): TmdbClient.Metadata? {
+    val revision by tmdb.revision.collectAsStateWithLifecycle()
+    var result by remember(film.uri, film.identity, tmdb, savedKey, series, revision) {
+        mutableStateOf<TmdbClient.Metadata?>(null)
+    }
+    DisposableEffect(film.uri, film.identity, tmdb, savedKey, series, revision) {
+        val receive: (TmdbClient.Response<TmdbClient.Metadata>) -> Unit = { result = it.value }
+        val cancel = when {
+            savedKey == null -> null
+            series -> tmdb.findSeries(film, savedKey, receive)
+            film.episode -> tmdb.findEpisodePreview(film, savedKey, receive)
+            else -> tmdb.find(film, savedKey, receive)
         }
-        onDispose { active = false }
+        onDispose { cancel?.invoke() }
     }
     return result
 }

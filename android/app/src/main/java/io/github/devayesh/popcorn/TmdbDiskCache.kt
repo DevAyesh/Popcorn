@@ -11,7 +11,46 @@ import java.io.File
 internal class TmdbDiskCache(private val directory: File) {
     data class Entry(val value: TmdbClient.Metadata, val fetched: Long)
 
-    private fun prefix(id: String) = "m-${id.hashCode().toUInt().toString(16)}"
+    private fun prefix(id: String) = "m-${TmdbRefreshPolicy.digest(id)}"
+
+    data class Match(val tmdbId: Int, val fetched: Long)
+
+    fun readMatch(id: String): Match? = runCatching {
+        val file = File(directory, "a-${TmdbRefreshPolicy.digest(id)}.json")
+        val data = JSONObject(file.readText())
+        val tmdbId = data.optInt("tmdbId")
+        if (data.optString("id") != id || tmdbId <= 0) null else Match(tmdbId, data.getLong("at"))
+    }.getOrNull()
+
+    fun writeMatch(id: String, match: Match) = runCatching {
+        directory.mkdirs()
+        val file = AtomicFile(File(directory, "a-${TmdbRefreshPolicy.digest(id)}.json"))
+        val stream = file.startWrite()
+        try {
+            stream.write(JSONObject().put("id", id).put("tmdbId", match.tmdbId)
+                .put("at", match.fetched).toString().toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+        } catch (e: Exception) {
+            file.failWrite(stream)
+            throw e
+        }
+        prune()
+    }.getOrNull()
+
+    private fun prune() {
+        val entries = directory.listFiles().orEmpty()
+            .filter { it.extension == "json" && (it.name.startsWith("m-") || it.name.startsWith("a-")) }
+            .sortedByDescending(File::lastModified)
+        for ((prefix, group) in entries.groupBy { it.name.first() }) {
+            for (file in group.drop(TmdbRefreshPolicy.MAX_DISK_ENTRIES)) {
+                file.delete()
+                if (prefix == 'm') {
+                    File(directory, file.nameWithoutExtension + ".jpg").delete()
+                    File(directory, file.nameWithoutExtension + ".backdrop.jpg").delete()
+                }
+            }
+        }
+    }
 
     fun read(id: String): Entry? = runCatching {
         val name = prefix(id)
@@ -46,7 +85,8 @@ internal class TmdbDiskCache(private val directory: File) {
                 data.getString("title"), data.getString("year"),
                 data.optDouble("rating").takeIf { it in 0.0..10.0 },
                 data.getString("description"), poster, TmdbQuery.imdbId(data.optString("imdbId")),
-                backdrop, genres, data.optInt("runtimeMinutes").takeIf { it in 1..1440 }, cast
+                backdrop, genres, data.optInt("runtimeMinutes").takeIf { it in 1..1440 }, cast,
+                airDate = data.optString("airDate").takeUnless { it == "null" }.orEmpty()
             ),
             data.getLong("at")
         )
@@ -66,7 +106,7 @@ internal class TmdbDiskCache(private val directory: File) {
             val data = JSONObject().put("id", id).put("at", now).put("title", item.title)
                 .put("year", item.year).put("rating", item.rating).put("description", item.description)
                 .put("imdbId", item.imdbId).put("genres", JSONArray(item.genres))
-                .put("cast", cast).put("runtimeMinutes", item.runtimeMinutes)
+                .put("cast", cast).put("runtimeMinutes", item.runtimeMinutes).put("airDate", item.airDate)
                 .put("hasPoster", hasPoster).put("hasBackdrop", hasBackdrop)
             val metadata = AtomicFile(File(directory, "$name.json"))
             val stream = metadata.startWrite()
@@ -76,13 +116,7 @@ internal class TmdbDiskCache(private val directory: File) {
             } catch (_: Exception) {
                 metadata.failWrite(stream)
             }
-            val extra = directory.listFiles().orEmpty().filter { it.extension == "json" }
-                .sortedByDescending(File::lastModified).drop(TmdbRefreshPolicy.MAX_DISK_ENTRIES)
-            for (file in extra) {
-                file.delete()
-                File(directory, file.nameWithoutExtension + ".jpg").delete()
-                File(directory, file.nameWithoutExtension + ".backdrop.jpg").delete()
-            }
+            prune()
         }
     }
 
