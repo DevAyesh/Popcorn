@@ -1481,6 +1481,51 @@ def episode_controls_pass():
     record_result("validated", "One-tap series icon handles mixed status, persists across reopen, and marks or unmarks both local seasons without a dialog")
 
 
+def tab_swipe_pass():
+    width, height = dimensions()
+
+    def swipe(left, y=.32, distance=.58):
+        center = .5
+        start = center + distance / 2 if left else center - distance / 2
+        end = 1 - start
+        shell("input", "swipe", str(int(width * start)), str(int(height * y)),
+              str(int(width * end)), str(int(height * y)), "380")
+
+    def active(tab):
+        for _ in range(3):
+            node = must(tab)
+            if node.get("selected") == "true":
+                return
+            time.sleep(.35)
+        raise RuntimeError(f"Swipe did not select {tab}")
+
+    click("Movies tab")
+    active("Movies tab")
+    swipe(True)
+    active("TV Shows tab")
+    swipe(True)
+    active("Settings tab")
+    swipe(True)
+    active("Settings tab")  # No wrap at the end.
+    # Use the Settings heading area instead of starting on an interactive field.
+    swipe(False, y=.065)
+    active("TV Shows tab")
+    swipe(False)
+    active("Movies tab")
+    swipe(False)
+    active("Home tab")
+    swipe(False, y=.065)
+    active("Home tab")  # No wrap at the start.
+    shot("refinement-tab-swipe-home")
+    click("Movies tab")
+    swipe(True, distance=.07)
+    active("Movies tab")
+    swipe_vertical()
+    active("Movies tab")
+    click("Home tab")
+    record_result("validated", "Horizontal swipes navigate adjacent tabs and stop at the ends; taps, short drags, and vertical scroll remain independent")
+
+
 def dock_press_capture_pass():
     # UIAutomator waits for a settled hierarchy, so intermediate-frame
     # clipping/overlap is evidence to review in the screen recording.
@@ -1633,6 +1678,7 @@ def main():
         if args.signature_motion:
             signature_motion_pass()
         if args.android_refinement:
+            motion_clip("refinement-tab-swipe", 95, tab_swipe_pass)
             dock_press_capture_pass()
         recovery_pass()
         display_pass()

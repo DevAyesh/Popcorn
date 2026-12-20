@@ -211,6 +211,7 @@ internal class LibraryScreen(
                 }
             } else changePage(next)
         }
+        val onSwipePage: (LibraryPage) -> Unit = remember { { next -> changePage(next) } }
         val key = remember(state.revision) { savedKey() }
         val resume: (Film) -> Long = remember(state.revision) { { resumeAt(it) } }
         val duration: (Film) -> Long = remember(state.revision) { { durationOf(it) } }
@@ -258,7 +259,12 @@ internal class LibraryScreen(
                             Column(Modifier.weight(1f).fillMaxHeight()) {
                                 CinemaFadeThrough(
                                     destination = state.page,
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    modifier = Modifier.weight(1f).fillMaxWidth()
+                                        .swipeLibraryTabs(
+                                            enabled = !state.search && !brandInFlight && details.isEmpty(),
+                                            page = state.page,
+                                            onPage = onSwipePage,
+                                        ),
                                 ) { route ->
                                     Column(Modifier.fillMaxSize()) {
                                         if (route != LibraryPage.SETTINGS) TopBar(route, brandInFlight,
