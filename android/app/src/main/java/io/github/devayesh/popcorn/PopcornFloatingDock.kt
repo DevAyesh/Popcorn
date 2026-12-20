@@ -6,11 +6,15 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,6 +43,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -46,6 +54,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -84,6 +93,7 @@ internal fun PopcornFloatingDock(
     val minimumIndicator = with(density) { 24.dp.toPx() }
     val colors = LocalCinemaColors.current
     val view = LocalView.current
+    val inputMode = LocalInputModeManager.current
     val edgesByPage = remember { mutableStateMapOf<LibraryPage, DockEdges>() }
     var measuredWidth by remember { mutableIntStateOf(0) }
     var animatedWidth by remember { mutableIntStateOf(0) }
@@ -158,7 +168,12 @@ internal fun PopcornFloatingDock(
                 ) {
                     LibraryPage.entries.forEach { item ->
                         val active = item == page
-                        val covered by remember(item, target, measuredWidth, animatedWidth) {
+                        val interaction = remember(item) { MutableInteractionSource() }
+                        val pressed by interaction.collectIsPressedAsState()
+                        val focused by interaction.collectIsFocusedAsState()
+                        val pressScale by animateFloatAsState(if (pressed) .91f else 1f,
+                            spring(dampingRatio = .94f, stiffness = 720f), label = "Dock icon press")
+                        val covered by remember(item, active, target, measuredWidth, animatedWidth) {
                             derivedStateOf {
                                 val range = edgesByPage[item] ?: return@derivedStateOf active
                                 val shape = currentEdges() ?: return@derivedStateOf active
@@ -181,7 +196,10 @@ internal fun PopcornFloatingDock(
                                     val bounds = DockEdges(x + inset, x + coordinates.size.width - inset)
                                     if (edgesByPage[item] != bounds) edgesByPage[item] = bounds
                                 }
-                                .selectable(selected = active, role = Role.Tab) {
+                                // The parent's red Canvas is the only fill. The ambient rectangular
+                                // indication became visible behind it while edges were moving.
+                                .selectable(selected = active, interactionSource = interaction,
+                                    indication = null, role = Role.Tab) {
                                     if (!active && enableHaptics) {
                                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     }
@@ -192,12 +210,20 @@ internal fun PopcornFloatingDock(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                painter = painterResource(if (active) item.selected else item.icon),
-                                contentDescription = null,
-                                modifier = Modifier.size(if (largeText) 19.dp else 23.dp),
-                                tint = foreground,
-                            )
+                            Box(Modifier.size(32.dp).drawBehind {
+                                if (focused && inputMode.inputMode == InputMode.Keyboard) {
+                                    drawCircle(foreground, radius = size.minDimension / 2 - 1.dp.toPx(),
+                                        style = Stroke(1.5.dp.toPx()))
+                                }
+                            }, contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(if (active) item.selected else item.icon),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(if (largeText) 19.dp else 23.dp)
+                                        .graphicsLayer { scaleX = pressScale; scaleY = pressScale },
+                                    tint = foreground,
+                                )
+                            }
                             AnimatedVisibility(
                                 visible = active && horizontal,
                                 enter = expandHorizontally(tween(150, delayMillis = SignatureTiming.DockMillis / 3)) +
