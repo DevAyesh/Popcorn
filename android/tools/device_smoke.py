@@ -670,6 +670,13 @@ def capture_player_hold(name, start, end, milliseconds=850, delay=.38):
             raise RuntimeError(f"Android input failed while capturing {name}")
 
 
+def player_double_tap(x, y):
+    # The standalone input command starts a Java process per tap, which let
+    # the first single-tap callback hide the controls on loaded CI emulators.
+    # Use the running input service and an explicit in-window tap interval.
+    shell(f"cmd input touchscreen tap {x} {y} && sleep 0.085 && cmd input touchscreen tap {x} {y}")
+
+
 def player_refinement_pass():
     width, height = assert_fullscreen_video_bounds()
     shot("player-immersive-full-bleed")
@@ -677,12 +684,12 @@ def player_refinement_pass():
     seek_fraction(.20)
     x, y = int(width * .80), int(height * .36)
     before = elapsed_time()
-    shell(f"input tap {x} {y}; input tap {x} {y}")
+    player_double_tap(x, y)
     advanced = elapsed_time()
     if not 9 <= advanced - before <= 11:
         raise RuntimeError(f"Right double tap did not seek ten seconds: {before}s → {advanced}s")
     x = int(width * .20)
-    shell(f"input tap {x} {y}; input tap {x} {y}")
+    player_double_tap(x, y)
     rewound = elapsed_time()
     if not 9 <= advanced - rewound <= 11:
         raise RuntimeError(f"Left double tap did not rewind ten seconds: {advanced}s → {rewound}s")
@@ -720,49 +727,51 @@ def player_refinement_pass():
 
 def player_pass(refinement=False):
     recording = record_start("cinematic-playback", 128 if refinement else 70)
-    click("Movies tab")
-    click("Popcorn QA Demo, Movie", "Popcorn QA Demo", prefix=True)
-    click("Resume", "Play")
-    verify_play_pause()
-    must("Playback progress")
-    play_control("Back 10 seconds")
-    prior = elapsed_time()
-    play_control("Forward 10 seconds")
-    advanced = elapsed_time()
-    if not 9 <= advanced - prior <= 11:
-        raise RuntimeError(f"Paused forward seek moved {advanced - prior}s rather than 10s")
-    play_control("Playback options")
-    must("Audio tracks")
-    must("Subtitles")
-    must("Playback speed")
-    shot("after-player-options")
-    key(4)
-    play_control("Enter fullscreen")
-    # First-use immersive education is an Android system overlay, not the app.
-    immersive = find(("Got it",), seconds=4)
-    if immersive is not None:
-        tap(immersive)
-    if refinement:
-        player_refinement_pass()
-    play_control("Exit fullscreen")
-    shot("after-16-player")
-    key(3)
-    time.sleep(0.6)
-    start_app()
-    if find(("Back to library",), seconds=3) is None:
+    try:
+        click("Movies tab")
+        click("Popcorn QA Demo, Movie", "Popcorn QA Demo", prefix=True)
+        click("Resume", "Play")
+        verify_play_pause()
+        must("Playback progress")
+        play_control("Back 10 seconds")
+        prior = elapsed_time()
+        play_control("Forward 10 seconds")
+        advanced = elapsed_time()
+        if not 9 <= advanced - prior <= 11:
+            raise RuntimeError(f"Paused forward seek moved {advanced - prior}s rather than 10s")
         play_control("Playback options")
+        must("Audio tracks")
+        must("Subtitles")
+        must("Playback speed")
+        shot("after-player-options")
         key(4)
-    must("Back to library", seconds=10)
-    play_control("Back to library")
-    # Returning from the player may restore details or the source tab.
-    if find(("Home tab",), seconds=3) is None:
-        details_back()
-    click("Home tab")
-    must("Continue watching")
-    shot("after-13-continue-watching")
-    if not any(resume_values(prefs()).values()):
-        raise RuntimeError("No playback resume preference was saved")
-    record_end(recording)
+        play_control("Enter fullscreen")
+        # First-use immersive education is an Android system overlay, not the app.
+        immersive = find(("Got it",), seconds=4)
+        if immersive is not None:
+            tap(immersive)
+        if refinement:
+            player_refinement_pass()
+        play_control("Exit fullscreen")
+        shot("after-16-player")
+        key(3)
+        time.sleep(0.6)
+        start_app()
+        if find(("Back to library",), seconds=3) is None:
+            play_control("Playback options")
+            key(4)
+        must("Back to library", seconds=10)
+        play_control("Back to library")
+        # Returning from the player may restore details or the source tab.
+        if find(("Home tab",), seconds=3) is None:
+            details_back()
+        click("Home tab")
+        must("Continue watching")
+        shot("after-13-continue-watching")
+        if not any(resume_values(prefs()).values()):
+            raise RuntimeError("No playback resume preference was saved")
+    finally:
+        record_end(recording)
     record_result("validated", "Offline Media3 clock advance/freeze, slider + seek accuracy, audio/subtitles/speed, fullscreen, background and resume")
 
 
