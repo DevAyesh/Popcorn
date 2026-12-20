@@ -168,8 +168,8 @@ internal enum class CinemaSort(val caption: String) {
 }
 
 private data class BrowseTile(val film: Film, val series: String? = null, val episodes: List<Film> = emptyList()) {
-    val title get() = series ?: LibraryRules.episodeInfo(film.name)?.episodeTitle ?: film.title
-    val key get() = if (series == null) "media:${film.uri}" else "series:${film.uri}"
+    val title get() = series ?: film.title
+    val key get() = if (series == null) "media:${film.uri}" else "series:${film.localGroupKey ?: film.uri}"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -192,17 +192,19 @@ internal fun CinemaBrowse(
     var showSort by remember { mutableStateOf(false) }
     val term = query.trim()
     val groups = remember(items, movieOnly) {
-        if (movieOnly == true) null else LibraryRules.groupEpisodes(
-            items.filter(Film::episode), nameOf = Film::name)
+        if (movieOnly == true) null else LibraryRules.groupResolvedEpisodes(items.filter(Film::episode))
     }
     val sections = remember(items, groups, term, movieOnly, sort) {
-        val movieTiles = items.filter { !it.episode && it.title.contains(term, ignoreCase = true) }.map { BrowseTile(it) }
+        val movieTiles = items.filter { !it.episode && it.matchesLibraryQuery(term) }.map { BrowseTile(it) }
         val seriesTiles = groups?.series.orEmpty().mapNotNull { series ->
             val episodes = series.seasons.flatMap { it.episodes }
             episodes.firstOrNull()?.let { BrowseTile(it, series.title, episodes) }
-        }.filter { tile -> tile.series?.contains(term, ignoreCase = true) == true }
+        }.filter { tile ->
+            tile.series?.contains(term, ignoreCase = true) == true ||
+                tile.film.identity.seriesYear?.let { year -> "${tile.series} $year".contains(term, ignoreCase = true) } == true
+        }
         val episodes = (if (movieOnly == false) groups?.ungrouped.orEmpty() else items.filter(Film::episode))
-            .filter { it.title.contains(term, ignoreCase = true) }.map { BrowseTile(it) }
+            .filter { it.matchesLibraryQuery(term) }.map { BrowseTile(it) }
         val comparator = when (sort) {
             CinemaSort.TITLE_ASC -> compareBy<BrowseTile> { it.title.lowercase(Locale.ROOT) }
             CinemaSort.TITLE_DESC -> compareByDescending<BrowseTile> { it.title.lowercase(Locale.ROOT) }
@@ -314,28 +316,31 @@ private fun BrowsePoster(
     onClick: () -> Unit,
 ) {
     val film = tile.film
-    val metadata = rememberCinemaMetadata(film, tmdb, savedKey)
+    val metadata = rememberCinemaMetadata(film, tmdb, savedKey, series = tile.series != null)
     val kind = if (tile.series != null) "TV series" else if (film.episode) "Episode" else "Movie"
     val position = if (tile.series == null) resumeAt(film) else 0L
     val duration = if (tile.series == null) durationOf(film) else 0L
     val watched = tile.series == null && isWatched(film)
-    val score = metadata?.rating?.takeIf { tile.series == null }?.let(TmdbQuery::scoreLabel)
+    val score = metadata?.rating?.let(TmdbQuery::scoreLabel)
     val supporting = when {
         tile.series != null -> {
-            val count = tile.episodes.mapNotNull { LibraryRules.episodeInfo(it.name)?.season }.distinct().size
+            val count = tile.episodes.mapNotNull { it.identity.season }.distinct().size
             val season = if (count == 1) "1 season" else "$count seasons"
             val episode = if (tile.episodes.size == 1) "1 episode" else "${tile.episodes.size} episodes"
-            "$season · $episode"
+            listOfNotNull("$season · $episode", film.identity.seriesYear?.toString(), score).joinToString(" · ")
         }
-        watched -> "Watched"
-        position > 0 && duration > position -> "${(duration - position + 59_999) / 60_000} min left"
-        position > 0 -> "Resume"
+        watched -> listOfNotNull("Watched", score).joinToString(" · ")
+        position > 0 && duration > position ->
+            listOfNotNull("${(duration - position + 59_999) / 60_000} min left", score).joinToString(" · ")
+        position > 0 -> listOfNotNull("Resume", score).joinToString(" · ")
         else -> listOfNotNull(metadata?.year?.takeIf(String::isNotBlank), score?.replace("TMDB ", "TMDB\u00a0"))
             .joinToString(" · ").ifBlank { kind }
     }
+    val displayTitle = metadata?.title?.takeIf(String::isNotBlank) ?: tile.title
     val accessibility = listOfNotNull(
-        if (tile.series != null) tile.title else film.title, kind,
-        if (tile.series != null) supporting else if (watched) "Watched" else if (position > 0) "Resume" else null, score,
+        if (tile.series != null) displayTitle else film.title, kind,
+        if (tile.series != null) supporting else if (watched) "Watched" else if (position > 0) "Resume" else null,
+        score.takeIf { tile.series == null },
     ).joinToString(", ")
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
@@ -354,7 +359,7 @@ private fun BrowsePoster(
                 }
             }
         }
-        Text(tile.title, modifier = Modifier.clearAndSetSemantics {}, maxLines = 2,
+        Text(displayTitle, modifier = Modifier.clearAndSetSemantics {}, maxLines = 2,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
         Text(supporting, modifier = Modifier.clearAndSetSemantics {}, maxLines = 2, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

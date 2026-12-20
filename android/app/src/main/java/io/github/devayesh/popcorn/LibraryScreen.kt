@@ -51,11 +51,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-internal data class Film(val uri: Uri, val name: String, val modified: Long = 0) {
-    val title = LibraryRules.title(name)
-    val episode = LibraryRules.isEpisode(name)
-}
-
 internal enum class LibraryPage(val title: String, val icon: Int, val selected: Int) {
     HOME("Home", R.drawable.nav_home, R.drawable.cinema_home_selected),
     MOVIES("Movies", R.drawable.nav_movies, R.drawable.cinema_movies_selected),

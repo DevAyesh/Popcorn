@@ -40,7 +40,7 @@ internal class CinemaDetails(
 ) {
     private val p = ui.palette
     private val dp = ui.dp
-    private val episodeInfo = LibraryRules.episodeInfo(film.name)
+    private val episodeInfo = film.episodeInfo
     private val isSeries = seriesTitle != null
     private val preview = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
@@ -218,11 +218,11 @@ internal class CinemaDetails(
 
     private fun episodeList() = ui.column().apply {
         addView(heading("Episodes"))
-        val seasons = episodes.groupBy { LibraryRules.episodeInfo(it.name)?.season }
+        val seasons = episodes.groupBy { it.identity.season }
             .entries.sortedBy { it.key ?: Int.MAX_VALUE }
         for ((season, items) in seasons) {
             addView(heading(if (season == null) "Other episodes" else "Season $season", 16), gap(12))
-            val ordered = items.sortedWith(compareBy<Film> { LibraryRules.episodeInfo(it.name)?.number ?: Int.MAX_VALUE }
+            val ordered = items.sortedWith(compareBy<Film> { it.identity.episodeNumber ?: Int.MAX_VALUE }
                 .thenBy { it.title.lowercase(Locale.ROOT) })
             for (item in ordered) addView(episodeRow(item))
         }
@@ -231,7 +231,7 @@ internal class CinemaDetails(
     private fun episodeRow(item: Film) = ui.row().apply {
         minimumHeight = dp(68)
         setPadding(0, dp(8), 0, dp(8))
-        val info = LibraryRules.episodeInfo(item.name)
+        val info = item.episodeInfo
         val position = resumeAt(item).coerceAtLeast(0L)
         val duration = durationOf(item)
         val headline = info?.episodeTitle?.takeIf(String::isNotBlank) ?: item.title

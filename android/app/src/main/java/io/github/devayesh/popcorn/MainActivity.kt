@@ -249,15 +249,22 @@ class MainActivity : ComponentActivity() {
             library.update(emptyList(), "")
             return
         }
-        val folderName = runCatching { DocumentsContract.getTreeDocumentId(uri).substringAfterLast('/').substringAfterLast(':') }.getOrNull()
-        library.update(emptyList(), "Scanning your folder…", canChoose = false, folderName = folderName)
+        library.update(emptyList(), "Scanning your folder…", canChoose = false)
         scanTask = scanner.submit {
-            val result = runCatching { scan(uri) }
+            var folderName: String? = null
+            val result = runCatching {
+                val rootId = DocumentsContract.getTreeDocumentId(uri)
+                val name = selectedFolderName(uri, rootId) ?: "Selected folder"
+                folderName = name
+                scan(uri, MediaFolder(rootId, name))
+            }
             runOnUiThread {
                 if (isDestroyed || generation != scanGeneration) return@runOnUiThread
-                result.onSuccess { (films, truncated) ->
+                result.onSuccess { (films, report) ->
                     val message = when {
-                        truncated -> "${films.size} videos found in the first 10,000 entries. Choose a smaller folder for the rest."
+                        report.truncated -> "${films.size} videos found in the first 10,000 entries. Choose a smaller folder for the rest."
+                        report.inaccessibleFolders > 0 ->
+                            "${films.size} videos found. Some folders could not be opened."
                         films.isEmpty() -> "No video files found. Choose another folder or refresh."
                         films.size == 1 -> "1 video · Stored on your device"
                         else -> "${films.size} videos · Stored on your device"
@@ -278,37 +285,51 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun scan(tree: Uri): Pair<List<Film>, Boolean> {
-        val pending = ArrayDeque<String>().apply { add(DocumentsContract.getTreeDocumentId(tree)) }
-        val seen = mutableSetOf<String>()
-        val films = mutableListOf<Film>()
+    private fun selectedFolderName(tree: Uri, rootId: String): String? = try {
+        val root = DocumentsContract.buildDocumentUriUsingTree(tree, rootId)
+        contentResolver.query(root, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.takeIf(String::isNotBlank) else null
+        }
+    } catch (_: SecurityException) {
+        null // A provider may still allow enumeration of the selected tree.
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    private fun scan(tree: Uri, rootFolder: MediaFolder): Pair<List<Film>, LibraryScan.Result> {
         val fields = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         )
-        var entries = 0
-        while (pending.isNotEmpty() && !Thread.currentThread().isInterrupted) {
-            val parent = pending.removeFirst()
-            if (!seen.add(parent)) continue
-            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent)
-            val cursor = contentResolver.query(children, fields, null, null, null)
-                ?: error("Folder is unavailable")
-            cursor.use {
-                while (!Thread.currentThread().isInterrupted && it.moveToNext()) {
-                    if (++entries > 10_000) return films.sortedBy { film -> film.name.lowercase() } to true
-                    val id = it.getString(0) ?: continue
-                    val name = it.getString(1) ?: continue
-                    val mime = it.getString(2)
-                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) pending.addLast(id)
-                    else if (LibraryRules.isVideo(name, mime)) {
-                        films += Film(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, it.getLong(3))
+        val report = LibraryScan.walk(tree.toString(), rootFolder) { id, consume ->
+            try {
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
+                val cursor = contentResolver.query(children, fields, null, null, null)
+                if (cursor == null) false else cursor.use {
+                    while (it.moveToNext()) {
+                        val childId = it.getString(0) ?: continue
+                        val name = it.getString(1) ?: continue
+                        val mime = it.getString(2)
+                        val item = LibraryScan.Document(childId, name, mime, it.getLong(3),
+                            mime == DocumentsContract.Document.MIME_TYPE_DIR)
+                        if (!consume(item)) break
                     }
+                    true
                 }
+            } catch (_: SecurityException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
             }
         }
-        return films.sortedBy { it.name.lowercase() } to false
+        val films = report.media.map { (document, location) ->
+            Film(DocumentsContract.buildDocumentUriUsingTree(tree, document.id),
+                document.name, document.modified, location)
+        }.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
+        return films to report
     }
 
     private fun openVideo(film: Film, autoplay: Boolean = true) {

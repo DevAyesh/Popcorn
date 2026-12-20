@@ -92,11 +92,12 @@ private fun SectionHeading(text: String) {
         style = MaterialTheme.typography.titleLarge)
 }
 
-private fun episodeLine(film: Film): String? = LibraryRules.episodeInfo(film.name)?.let {
-    listOfNotNull(if (it.season == 0) "Specials" else "Season ${it.season}", "Episode ${it.number}").joinToString(" · ")
-}
+private fun episodeLine(film: Film): String? = listOfNotNull(
+    film.identity.season?.let { if (it == 0) "Specials" else "Season $it" },
+    film.identity.episodeNumber?.let { "Episode $it" },
+).joinToString(" · ").takeIf(String::isNotBlank)
 
-private fun prettyTitle(film: Film) = LibraryRules.episodeInfo(film.name)?.seriesTitle ?: film.title
+private fun prettyTitle(film: Film) = film.identity.seriesTitle ?: film.title
 
 @Composable
 private fun Feature(

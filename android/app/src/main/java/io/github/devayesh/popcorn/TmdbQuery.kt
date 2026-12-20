@@ -11,6 +11,16 @@ internal object TmdbQuery {
 
     data class Episode(val season: Int, val number: Int)
 
+    fun episodeFromFilm(film: Film): Episode? {
+        val season = film.identity.season ?: return null
+        val episode = film.identity.episodeNumber ?: return null
+        return Episode(season, episode)
+    }
+
+    fun fromFilm(film: Film): Title = if (film.episode) {
+        Title(film.identity.seriesTitle.orEmpty().take(180), film.identity.seriesYear)
+    } else title(film.name, tv = false)
+
     fun episodeOf(name: String): Episode? =
         LibraryRules.episodeInfo(name)?.let { Episode(it.season, it.number) }
 

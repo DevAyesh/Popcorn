@@ -91,7 +91,7 @@ internal fun ComposeCinemaDetails(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    val episodeInfo = remember(film.name) { LibraryRules.episodeInfo(film.name) }
+    val episodeInfo = film.episodeInfo
     val isSeries = seriesTitle != null
     val position = resumeAt(film).coerceAtLeast(0L)
     val duration = durationOf(film).coerceAtLeast(0L)
@@ -113,16 +113,13 @@ internal fun ComposeCinemaDetails(
     val type = if (isSeries) "Series" else if (film.episode) "Episode" else "Movie"
     var fileOpen by rememberSaveable(film.uri.toString()) { mutableStateOf(false) }
     val seasons = remember(episodes) {
-        episodes.distinctBy(Film::uri).groupBy { LibraryRules.episodeInfo(it.name)?.season }
+        episodes.groupBy { it.identity.season }
             .entries.sortedBy { it.key ?: Int.MAX_VALUE }
     }
     var selectedSeason by rememberSaveable(seriesTitle, film.uri.toString()) { mutableIntStateOf(0) }
     val activeSeason = selectedSeason.coerceIn(0, seasons.lastIndex.coerceAtLeast(0))
     val orderedEpisodes = remember(seasons, activeSeason) {
-        seasons.getOrNull(activeSeason)?.value.orEmpty().sortedWith(
-            compareBy<Film> { LibraryRules.episodeInfo(it.name)?.number ?: Int.MAX_VALUE }
-                .thenBy { it.title.lowercase(Locale.ROOT) }
-        )
+        seasons.getOrNull(activeSeason)?.value.orEmpty().sortedWith(localEpisodeOrder)
     }
 
     val selectedSeasonNumber = seasons.getOrNull(activeSeason)?.key
@@ -542,7 +539,7 @@ private fun DetailEpisodeRow(
     onPlay: (Film) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val info = remember(episode.name) { LibraryRules.episodeInfo(episode.name) }
+    val info = episode.episodeInfo
     val position = resumeAt(episode).coerceAtLeast(0L)
     val duration = durationOf(episode).coerceAtLeast(0L)
     val metadata = rememberCinemaMetadata(episode, tmdb, savedKey)
