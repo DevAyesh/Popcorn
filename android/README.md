@@ -46,7 +46,7 @@ IMDb links are external; their presence does not make TMDB scores IMDb scores.
 ## Implementation boundaries
 
 The Compose migration retains Android Views for the existing Media3 playback
-surface and local frame extraction where appropriate. There is no second
+surface. Library cards render local frames in Compose. There is no second
 player or separate artwork service. Editorial hierarchy and compact animated
 controls use stable Material 3 primitives, not a requirement to upgrade the
 platform or use unreleased Expressive components. The generated desktop-derived
@@ -73,3 +73,8 @@ timings, reduced-motion behavior and device testing.
 
 [Android refinements](docs/android-refinements.md) ·
 [TMDB matching](docs/tmdb-catalog.md) · [Playback controls](docs/playback-motion.md)
+
+## Performance verification
+
+See the [performance audit](docs/performance-audit.md) for measured packaging evidence,
+remaining limits, and the [repeatable emulator benchmark](docs/performance-bench.md).
