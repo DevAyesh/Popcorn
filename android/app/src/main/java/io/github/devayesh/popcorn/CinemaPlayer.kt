@@ -51,7 +51,9 @@ internal class CinemaPlayer(
     private val defaultFit: () -> Int,
     private val setDefaultFit: (Int) -> Unit,
 ) {
-    internal data class EpisodeChoice(val label: String, val select: () -> Unit)
+    internal data class EpisodeChoice(
+        val label: String, val coordinate: Pair<Int?, Int?>, val select: () -> Unit,
+    )
     private val colors = PopcornTokens.dark
     private val dp = ui.dp
     private val main = Handler(Looper.getMainLooper())
@@ -397,12 +399,20 @@ internal class CinemaPlayer(
     fun displaySize(): VideoSize = player?.videoSize ?: VideoSize.UNKNOWN
 
     private fun updateEpisodeControls() {
-        previous.visibility = if (playingIndex > 0) View.VISIBLE else View.GONE
-        nextEpisode.visibility = if (playingIndex in 0 until episodeChoices.lastIndex) View.VISIBLE else View.GONE
+        previous.visibility = if (relativeEpisode(-1) != null) View.VISIBLE else View.GONE
+        nextEpisode.visibility = if (relativeEpisode(1) != null) View.VISIBLE else View.GONE
+    }
+
+    private fun relativeEpisode(offset: Int): EpisodeChoice? {
+        val current = episodeChoices.getOrNull(playingIndex) ?: return null
+        return generateSequence(playingIndex + offset) { it + offset }
+            .takeWhile { it in episodeChoices.indices }
+            .map { episodeChoices[it] }
+            .firstOrNull { it.coordinate != current.coordinate }
     }
 
     private fun pickEpisode(offset: Int) {
-        if (playingIndex >= 0) episodeChoices.getOrNull(playingIndex + offset)?.select?.invoke()
+        relativeEpisode(offset)?.select?.invoke()
     }
 
     fun setFullscreen(enabled: Boolean) {

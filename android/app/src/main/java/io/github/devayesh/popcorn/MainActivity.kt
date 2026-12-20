@@ -391,7 +391,7 @@ class MainActivity : ComponentActivity() {
             val id = item.identity
             val code = String.format(java.util.Locale.ROOT, "S%02dE%02d", id.season ?: 0, id.episodeNumber ?: 0)
             val label = id.episodeTitle?.takeIf { it.isNotBlank() }?.let { "$code · $it" } ?: "$code · ${item.name}"
-            CinemaPlayer.EpisodeChoice(label) { openVideo(item) }
+            CinemaPlayer.EpisodeChoice(label, id.season to id.episodeNumber) { openVideo(item) }
         }, selectedIndex)
     }
 
@@ -496,7 +496,12 @@ class MainActivity : ComponentActivity() {
                     if (player !== next || selected?.uri != ended.uri || next.playbackState != Player.STATE_ENDED) return@post
                     val queue = orderedLocalEpisodes(libraryModel.ui.value.films, ended)
                     val index = queue.indexOfFirst { it.uri == ended.uri }
-                    if (index >= 0) queue.getOrNull(index + 1)?.let { openVideo(it) }
+                    if (index >= 0) {
+                        val identity = ended.identity
+                        queue.asSequence().drop(index + 1).firstOrNull {
+                            it.identity.season != identity.season || it.identity.episodeNumber != identity.episodeNumber
+                        }?.let { openVideo(it) }
+                    }
                 }
             }
 
