@@ -2,7 +2,9 @@ package io.github.devayesh.popcorn
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -21,6 +23,9 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -32,7 +37,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.abs
 
-/** Full-bleed video with a single overlay. Playback and saved history belong to the activity. */
+/** Full-bleed video, a separate touch layer and transparent playback controls. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class CinemaPlayer(
     private val context: Context,
@@ -120,10 +125,12 @@ internal class CinemaPlayer(
         isFocusable = true
         contentDescription = "Video. Show or hide playback controls"
     }
+    // Only the children draw. In particular the inset content bounds must
+    // never be visible as a change in video luminance.
     private val controls = FrameLayout(context)
     private val titleByline = label("", 13).apply {
         maxLines = 1
-        setTextColor(colors.smoke)
+        setTextColor(0xFFE8E8E8.toInt())
         ellipsize = TextUtils.TruncateAt.END
         visibility = View.GONE
     }
@@ -145,14 +152,18 @@ internal class CinemaPlayer(
     private val rotateButton = icon(R.drawable.cinema_player_rotate, "Rotate screen", onClick = rotate)
     private val audioButton = icon(R.drawable.cinema_player_audio, "Audio tracks") { showMenu { audioTracks() } }
     private val captions = icon(R.drawable.cinema_player_subtitles, "Subtitles") { showMenu { subtitleTracks() } }
-    private var safe = androidx.core.graphics.Insets.NONE
+    private var safe = Insets.NONE
     private val title = label("", 20, strong = true).apply {
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
     }
     private val error = label("", 16).apply {
         setPadding(dp(16), dp(12), dp(16), dp(12))
-        setBackgroundColor(colors.curtain)
+        maxWidth = dp(500)
+        background = GradientDrawable().apply {
+            cornerRadius = dp(16).toFloat()
+            setColor(0xE6141414.toInt())
+        }
         visibility = View.GONE
     }
     private val backTen = icon(R.drawable.cinema_player_rewind, "Back 10 seconds") { seek(forward = false) }
@@ -181,7 +192,23 @@ internal class CinemaPlayer(
         fontFeatureSettings = "tnum"
         gravity = Gravity.END
     }
-    private val timeline = SeekBar(context).apply {
+    private val timeline = object : SeekBar(context) {
+        private val trackContrast = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xA0000000.toInt()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            // A narrow underlay keeps the unfilled track and accent visible
+            // on pale scenes without shading the bottom of the picture.
+            val middle = (paddingTop + height - paddingBottom) / 2f
+            val radius = dp(3).toFloat()
+            canvas.drawRoundRect(
+                paddingLeft.toFloat(), middle - radius, (width - paddingRight).toFloat(),
+                middle + radius, radius, radius, trackContrast,
+            )
+            super.onDraw(canvas)
+        }
+    }.apply {
         max = 1000
         progressTintList = ColorStateList.valueOf(colors.accentText)
         secondaryProgressTintList = ColorStateList.valueOf(0x80FFFFFF.toInt())
@@ -226,30 +253,31 @@ internal class CinemaPlayer(
         view.addView(surface, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         view.addView(touchTarget, FrameLayout.LayoutParams(-1, -1))
         view.addView(controls, FrameLayout.LayoutParams(-1, -1))
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(view) { _, insets ->
-            safe = insets.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
-                androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+        ViewCompat.setOnApplyWindowInsetsListener(view) { _, insets ->
+            safe = Insets.max(
+                insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout()),
+                insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.mandatorySystemGestures()),
+            )
             controls.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             (error.layoutParams as FrameLayout.LayoutParams).apply {
                 setMargins(safe.left + dp(16), safe.top + dp(64), safe.right + dp(16), 0)
                 error.layoutParams = this
             }
             (unlock.layoutParams as FrameLayout.LayoutParams).apply {
-                setMargins(0, safe.top + dp(8), safe.right + dp(12), 0)
+                setMargins(0, safe.top + dp(8), 0, 0)
+                marginEnd = dp(12) + if (view.layoutDirection == View.LAYOUT_DIRECTION_RTL) safe.left else safe.right
                 unlock.layoutParams = this
             }
+            updateShortcuts(view.width)
             insets
         }
         view.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
-            // Only keep the audio shortcut on wider screens; the options sheet always exposes it.
-            audioButton.visibility = if (right - left >= dp(390)) View.VISIBLE else View.GONE
-            rotateButton.visibility = if (right - left >= dp(350)) View.VISIBLE else View.GONE
+            updateShortcuts(right - left)
             updateVideoLayout()
         }
         controls.addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(6), dp(4), dp(10), dp(12))
-            background = scrim(top = true)
             addView(icon(R.drawable.cinema_player_back, "Back to library", onClick = onBack),
                 LinearLayout.LayoutParams(dp(48), dp(48)))
             addView(LinearLayout(context).apply {
@@ -277,7 +305,6 @@ internal class CinemaPlayer(
         controls.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(10), dp(10), dp(4))
-            background = scrim(top = false)
             addView(timeline, LinearLayout.LayoutParams(-1, dp(48)))
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -290,7 +317,7 @@ internal class CinemaPlayer(
                 addView(full, LinearLayout.LayoutParams(dp(48), dp(48)))
             })
         }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        view.addView(error, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
+        view.addView(error, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
             setMargins(dp(16), dp(64), dp(16), 0)
         })
         view.addView(feedback, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -298,6 +325,7 @@ internal class CinemaPlayer(
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
                 v.viewTreeObserver.addOnWindowFocusChangeListener(windowFocus)
+                ViewCompat.requestApplyInsets(v)
                 restartAutoHide()
                 main.post(progress)
             }
@@ -496,6 +524,14 @@ internal class CinemaPlayer(
             frame.height = height
             surface.layoutParams = frame
         }
+    }
+
+    private fun updateShortcuts(width: Int) {
+        // Fall back to the options sheet if a cutout or navigation strip
+        // leaves a narrow control row, even on a wide physical display.
+        val usable = width - safe.left - safe.right
+        audioButton.visibility = if (usable >= dp(390)) View.VISIBLE else View.GONE
+        rotateButton.visibility = if (usable >= dp(350)) View.VISIBLE else View.GONE
     }
 
     private fun setScale() {
@@ -724,15 +760,11 @@ internal class CinemaPlayer(
 
     private fun label(value: String, size: Int, strong: Boolean = false) = TextView(context).apply {
         text = value
-        setTextColor(colors.kernel)
+        setTextColor(Color.WHITE)
         textSize = size.toFloat()
+        setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), Color.BLACK)
         if (strong) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
-
-    private fun scrim(top: Boolean) = GradientDrawable(
-        if (top) GradientDrawable.Orientation.TOP_BOTTOM else GradientDrawable.Orientation.BOTTOM_TOP,
-        intArrayOf(0xE6000000.toInt(), 0x88000000.toInt(), Color.TRANSPARENT)
-    )
 
     private fun icon(resource: Int, label: String, primary: Boolean = false, onClick: () -> Unit) =
         ImageButton(context).apply {
@@ -744,7 +776,7 @@ internal class CinemaPlayer(
             setPadding(dp(13), dp(13), dp(13), dp(13))
             setImageResource(resource)
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            imageTintList = ColorStateList.valueOf(if (primary) Color.BLACK else colors.kernel)
+            imageTintList = ColorStateList.valueOf(if (primary) Color.BLACK else Color.WHITE)
             contentDescription = label
             minimumHeight = dp(48)
             minimumWidth = dp(48)
