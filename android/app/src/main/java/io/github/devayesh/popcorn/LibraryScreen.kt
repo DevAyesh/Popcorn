@@ -182,6 +182,9 @@ internal class LibraryScreen(
         val movies = rememberLazyGridState()
         val shows = rememberLazyGridState()
         val search = rememberLazyGridState()
+        LaunchedEffect(state.query) {
+            if (state.search) search.scrollToItem(0)
+        }
         val scope = rememberCoroutineScope()
         val destinationState = rememberSaveableStateHolder()
         val onDestination: (LibraryPage) -> Unit = { next ->

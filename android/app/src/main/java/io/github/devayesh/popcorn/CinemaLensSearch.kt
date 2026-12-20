@@ -42,6 +42,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalFocusManager
@@ -140,7 +141,11 @@ internal fun CinemaLensSearch(
                     clipPath(mask) { this@onDrawWithContent.drawContent() }
                 }
             }
-        }.background(colors.background).imePadding(), contentAlignment = Alignment.TopCenter) {
+        }.background(colors.background)
+        // Claim the search surface for hit testing, even where it has no
+        // buttons. Leave child gestures unconsumed and never tap through to the dock.
+        .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+        .imePadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxSize().graphicsLayer {
             val settle = ((fraction.value - .45f) / .55f).coerceIn(0f, 1f)
             translationY = 8.dp.toPx() * (1f - settle)
