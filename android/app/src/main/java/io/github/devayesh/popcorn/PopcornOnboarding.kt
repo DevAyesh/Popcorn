@@ -53,7 +53,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -135,8 +134,11 @@ internal fun PopcornOnboarding(
 @Composable
 private fun ShowcaseWelcome(provided: ShowcaseArtwork?, onStart: () -> Unit, onExplore: () -> Unit) {
     val context = LocalContext.current.applicationContext
-    val artwork by produceState(provided ?: ShowcaseArtwork(), context, provided) {
-        value = provided ?: prepareShowcaseArtwork(context)
+    var artwork by remember(context, provided) {
+        mutableStateOf(provided ?: ShowcaseArtwork())
+    }
+    LaunchedEffect(context, provided) {
+        if (provided == null) artwork = prepareShowcaseArtwork(context)
     }
     val colors = LocalCinemaColors.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
