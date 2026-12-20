@@ -1670,6 +1670,8 @@ def aspect_fixture_pass():
             details_back()
         if title == "Vertical Video":
             wait_for_rotation(0, "returning from fullscreen to portrait library", seconds=18)
+            must("Movies tab")
+            shot("player-aspect-back-to-portrait-library")
     record_result("validated", "Actual test clips: 16:9, 4:3, 2.4:1 and 9:16 in fullscreen; crop/fit controls and rotation return",
                   "Screenshots show the fit and crop geometry; compare rendered frames rather than inferring pixel dimensions from the control state")
 

@@ -48,6 +48,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var library: LibraryScreen
     private lateinit var libraryModel: CinemaLibraryModel
     private var playerOrientation = 0
+    private var libraryOrientationBeforePlayback = Configuration.ORIENTATION_UNDEFINED
+    private var restoringLockedLibraryOrientation = false
     private var initialBrightness: Float? = null
     private var enteringPip = false
     private var resumeAfterSubtitle = false
@@ -278,6 +280,9 @@ class MainActivity : ComponentActivity() {
                 ?: Film(savedUri, savedInstanceState.getString("title").orEmpty(), location = restoreMediaLocation(savedInstanceState))
             playingWatchRevision = selected?.let(watchHistory::revision) ?: 0L
             initialBrightness = window.attributes.screenBrightness
+            libraryOrientationBeforePlayback = savedInstanceState.getInt(
+                "libraryOrientationBeforePlayback", Configuration.ORIENTATION_UNDEFINED,
+            )
             playerOrientation = savedInstanceState.getInt("playerOrientation", mediaPreferences.orientation)
             resumeAfterRotation = savedInstanceState.getBoolean("playerAutoplay", false)
             showVideo()
@@ -426,6 +431,9 @@ class MainActivity : ComponentActivity() {
         val existing = player
         cinemaPlayer.stopInteraction()
         if (!continuing) {
+            restoringLockedLibraryOrientation = false
+            libraryOrientationBeforePlayback = if (isRotationLocked()) resources.configuration.orientation
+                else Configuration.ORIENTATION_UNDEFINED
             initialBrightness = window.attributes.screenBrightness
             cinemaPlayer.resetSession()
         }
@@ -503,6 +511,34 @@ class MainActivity : ComponentActivity() {
             1 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    private fun isRotationLocked(): Boolean =
+        Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1) == 0
+
+    private fun restoreLibraryOrientation() {
+        // A manual player rotation can become the display's last rotation.
+        // When rotation was locked before playback, return to the library's
+        // prior orientation without writing to the system's rotation settings.
+        val before = libraryOrientationBeforePlayback
+        libraryOrientationBeforePlayback = Configuration.ORIENTATION_UNDEFINED
+        val restore = if (before != resources.configuration.orientation && isRotationLocked()) {
+            when (before) {
+                Configuration.ORIENTATION_PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                Configuration.ORIENTATION_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+                else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        } else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        restoringLockedLibraryOrientation = restore != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        requestedOrientation = restore
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && restoringLockedLibraryOrientation && !isRotationLocked()) {
+            restoringLockedLibraryOrientation = false
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
@@ -629,7 +665,7 @@ class MainActivity : ComponentActivity() {
         initialBrightness?.let(::adjustBrightness)
         initialBrightness = null
         cinemaPlayer.resetSession()
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        restoreLibraryOrientation()
         cinemaPlayer.view.visibility = View.GONE
         library.view.visibility = View.VISIBLE
         setBars(playing = false)
@@ -639,6 +675,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (restoringLockedLibraryOrientation) {
+            restoringLockedLibraryOrientation = false
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
         startVideo(autoplay = resumeAfterRotation)
         resumeAfterRotation = false
     }
@@ -664,6 +704,7 @@ class MainActivity : ComponentActivity() {
         outState.putString("query", library.query)
         outState.putBoolean("fullscreen", expanded)
         outState.putInt("playerOrientation", playerOrientation)
+        outState.putInt("libraryOrientationBeforePlayback", libraryOrientationBeforePlayback)
         outState.putBoolean("playerAutoplay", resumeAfterRotation)
         selected?.let {
             it.saveLocation(outState)
