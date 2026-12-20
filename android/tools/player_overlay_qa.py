@@ -173,7 +173,7 @@ def _record_toggle(qa, name, toggle, scale=1):
     return local
 
 
-def _scene(qa, scene, fraction):
+def _scene(qa, scene, fraction, *, name_suffix="", record_transition=True):
     w, h = qa.dimensions()
     progress = qa.must("Playback progress")
     x0, y0, x1, y1 = qa.bounds(progress)
@@ -187,7 +187,7 @@ def _scene(qa, scene, fraction):
     visible = _raw(qa)
     mask = _control_mask(qa, tree, visible)
     samples = _samples(mask)
-    name = f"player-overlay-{scene}"
+    name = f"player-overlay-{scene}{name_suffix}"
     qa.shot(f"{name}-visible")
 
     def toggle():
@@ -201,6 +201,12 @@ def _scene(qa, scene, fraction):
     settled = compare_pixels(hidden, visible, samples, 2, .002)
     if hidden.width != visible.width or hidden.height != visible.height:
         raise RuntimeError("The paused-frame comparison crossed a display configuration change")
+    if not record_transition:
+        toggle()
+        qa.must("Playback progress")
+        if qa.elapsed_time() != timestamp:
+            raise RuntimeError("Video advanced during the inset paused-frame comparison")
+        return {"paused_at_seconds": timestamp, "settled": settled}
     transition = _record_toggle(qa, name, toggle)
     qa.must("Playback progress")
     try:
@@ -235,6 +241,7 @@ def player_overlay_pass(qa):
     qa.assert_fullscreen_video_bounds()
     bright = _scene(qa, "bright", .23)
     qa.play_control("Exit fullscreen")
+    inset_bright = _scene(qa, "bright", .23, name_suffix="-inset", record_transition=False)
     dark = _scene(qa, "dark", .76)
     if bright["settled"]["middle"]["mean_hidden_luma"] - dark["settled"]["middle"]["mean_hidden_luma"] < 40:
         raise RuntimeError("The two player fixtures did not render meaningfully different brightness")
@@ -242,7 +249,8 @@ def player_overlay_pass(qa):
     qa.play_control("Rotate screen")
     qa.wait_for_rotation(0, "player overlay returned to fullscreen portrait")
     qa.assert_fullscreen_video_bounds()
-    report = {"bright_fullscreen_landscape": bright, "dark_non_fullscreen_landscape": dark,
+    report = {"bright_fullscreen_landscape": bright, "bright_non_fullscreen_landscape": inset_bright,
+              "dark_non_fullscreen_landscape": dark,
               "raw_noise_limit": 2, "raw_max_changed_fraction": .002,
               "recording_noise_limit": 9, "recording_max_changed_fraction": .025}
     (Path(qa.OUT) / "player-overlay-pixels.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

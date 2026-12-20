@@ -1594,9 +1594,23 @@ def episode_toolbar_responsive_pass():
             shell("wm", "size", size)
             shell("wm", "density", str(density))
             shell("settings", "put", "system", "font_scale", font)
-            shell("settings", "put", "system", "user_rotation", str(rotation))
-            shell("wm", "user-rotation", "lock", str(rotation))
-            wait_for_rotation(rotation, "episode toolbar " + label)
+            if rotation == 1:
+                # This profile validates layout in an actual landscape viewport,
+                # independent of any inherited activity orientation. Restore
+                # normal policy before testing the player's rotation control.
+                shell("wm", "fixed-to-user-rotation", "enabled")
+            for attempt in range(2):
+                shell("settings", "put", "system", "accelerometer_rotation", "0")
+                shell("settings", "put", "system", "user_rotation", str(rotation))
+                shell("wm", "user-rotation", "lock", str(rotation))
+                try:
+                    wait_for_rotation(rotation, "episode toolbar " + label, seconds=14)
+                    break
+                except RuntimeError:
+                    if attempt:
+                        raise
+                    # The first request can be lost while emulator density and
+                    # size are changing. Reissue it with the real frame gate.
             open_arcane(18)
             select_arcane_season(2)
             if find(("Grid view",), seconds=3) is None:
@@ -1605,6 +1619,7 @@ def episode_toolbar_responsive_pass():
             shot("episode-toolbar-" + label)
             details_back()
     finally:
+        shell("wm", "fixed-to-user-rotation", "default")
         shell("wm", "size", "reset")
         shell("wm", "density", "reset")
         shell("settings", "put", "system", "font_scale", "1.0")
@@ -1713,7 +1728,7 @@ def dock_press_capture_pass():
                   "See device frames for visual checks of the rounded press feedback and fade-through")
 
 
-def aspect_fixture_pass():
+def aspect_fixture_pass(parent="PopcornQA/PopcornNestedQA"):
     # Use visible test bars, not blank frames, so cropping and letterbox
     # behavior are distinguishable in the actual recorded display.
     ffmpeg = shutil.which("ffmpeg")
@@ -1725,7 +1740,7 @@ def aspect_fixture_pass():
     directory = "PopcornAspectQA"
     # Select a child of the last granted tree through the real SAF picker.
     # Stage these only after the TV assertions to keep the TV counts exact.
-    fixture_path = f"PopcornQA/PopcornNestedQA/{directory}"
+    fixture_path = f"{parent}/{directory}"
     cases = {"Wide HD": (320, 180), "Classic Four Three": (320, 240),
              "Cinema Scope": (384, 160), "Vertical Video": (180, 320)}
     with TemporaryDirectory() as tmp:
@@ -1821,6 +1836,8 @@ def main():
     parser.add_argument("--baseline-apk", type=Path)
     parser.add_argument("--signature-motion", action="store_true")
     parser.add_argument("--android-refinement", action="store_true")
+    parser.add_argument("--player-only", action="store_true",
+                        help="Verify player geometry and overlay on a fresh emulator without running the rest of the suite")
     args = parser.parse_args()
     if not args.apk.is_file() or (args.baseline_apk and not args.baseline_apk.is_file()):
         parser.error("Requested APK is missing")
@@ -1833,6 +1850,17 @@ def main():
             shell("settings", "put", "global", name, "1")
         shell("cmd", "uimode", "night", "no")
         push_media(fixture_files())
+        if args.player_only:
+            if "Success" not in adb("install", str(args.apk)).decode():
+                raise RuntimeError("Could not install the candidate on the clean emulator")
+            start_app()
+            initial = must("Explore first", "Choose folder", seconds=45)
+            if "Explore first" in labels(initial):
+                tap(initial)
+            must("Your library is empty", "Choose folder")
+            choose_media_folder()
+            aspect_fixture_pass(parent="PopcornQA")
+            return
         old = baseline_pass(args.baseline_apk) if args.baseline_apk else None
         after_start(args.apk, old)
         capture_theme_and_browse()
