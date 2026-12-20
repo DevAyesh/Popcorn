@@ -176,13 +176,22 @@ class Benchmark:
             path = destination / filename
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(sources[i % len(sources)], path)
-        # Send all files as a single directory, not thousands of shell calls.
-        # No fallback to storage-root access; a test emulator must expose its
-        # own shared storage to adb and the real Android folder picker.
-        self.adb("push", str(destination), "/sdcard/Download/", timeout=900)
-        count = self.shell(f"find /sdcard/Download/{name} -type f | wc -l").strip()
-        if count != str(len(entries)):
-            raise RuntimeError(f"Only {count} of {len(entries)} fixtures reached the emulator")
+        # Name the destination rather than relying on adb's source-basename
+        # rule for a parent that may not exist on a fresh emulator. Files have
+        # to be visible through shared storage and the real Android picker.
+        shared = "/sdcard/Download"
+        remote = f"{shared}/{name}"
+        self.shell(f"mkdir -p {shlex.quote(shared)} && test ! -e {shlex.quote(remote)}")
+        self.adb("push", str(destination), remote, timeout=900)
+        deadline = time.monotonic() + 15
+        while True:
+            found = self.shell(f"if test -d {shlex.quote(remote)}; then find {shlex.quote(remote)} -type f; fi")
+            count = len(found.splitlines())
+            if count == len(entries):
+                break
+            if count > len(entries) or time.monotonic() >= deadline:
+                raise RuntimeError(f"Expected {len(entries)} fixtures at {remote}; found {count}")
+            time.sleep(.5)
         shutil.rmtree(destination)
 
     def gfx(self):
