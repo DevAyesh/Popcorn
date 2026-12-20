@@ -922,6 +922,31 @@ def recovery_pass():
     record_result("not_captured", "Loading-state visual proof", "Refresh candidate captured, but transient scanning may have already completed; inspect image")
 
 
+def cancel_onboarding_folder_picker():
+    title = "Bring your library to life."
+    deadline = time.monotonic() + 50
+    tree = None
+    presses = 0
+    while time.monotonic() < deadline:
+        try:
+            tree = state()
+        except (subprocess.SubprocessError, ET.ParseError):
+            continue
+        if first_match(tree, (title,)) is not None:
+            return
+        # Android DocumentsUI may restore a breadcrumb stack. Back first
+        # unwinds directories; only a Back from the root cancels the picker.
+        if any(node.get("package", "").endswith(".documentsui") for node in tree.iter("node")):
+            if presses == 8:
+                break
+            key(4)
+            presses += 1
+            time.sleep(0.45)
+    if tree is not None:
+        (OUT / "last-view.xml").write_bytes(ET.tostring(tree, encoding="utf-8"))
+    raise RuntimeError(f"Cancel folder picker did not restore onboarding after {presses} Back presses")
+
+
 def clean_install_onboarding(candidate):
     # Use a genuine new package install; pm clear retains Android's upgrade timestamps.
     set_airplane(True)
@@ -963,8 +988,7 @@ def clean_install_onboarding(candidate):
             shot("onboarding-dark-folder")
             click("Choose folder")
             must("Use this folder", "New folder", "Sort by...", seconds=14)
-            key(4)
-            must("Bring your library to life.")
+            cancel_onboarding_folder_picker()
             if preference(prefs(), "folder") is not None:
                 raise RuntimeError("Cancelled picker changed the media grant")
             force_stop()
