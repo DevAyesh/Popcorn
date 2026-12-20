@@ -347,8 +347,10 @@ class Benchmark:
             self.ui.details_back()
             self.ui.must("TV Shows tab", seconds=20)
         self.ui.click("Movies tab")
-        self.ui.click("Search", "Search library", clickable=True)
-        self.ui.must("Search your library", seconds=30)
+        # UIAutomator exposes the Search glyph's label on a non-clickable
+        # child of the touchable IconButton. Tap its actual visible bounds.
+        self.ui.click("Search", "Search library")
+        self.ui.tap(self.ui.must("Search your library", seconds=30))
         text = f"Bench Movie {movie_count - 1:05}"
         start = time.monotonic()
         self.shell("input", "text", text.replace(" ", "%s"))

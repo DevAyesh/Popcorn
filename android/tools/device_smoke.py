@@ -1617,6 +1617,16 @@ def aspect_fixture_pass():
         push_media(media, fixture_path)
     click("Settings tab")
     choose_media_folder(directory)
+    # The preceding responsive-layout matrix ends with WM locked landscape.
+    # Confirm the actual device lock and the library's portrait frame before
+    # entering the player, rather than assuming that cleanup settled.
+    shell("settings", "put", "system", "accelerometer_rotation", "0")
+    shell("settings", "put", "system", "user_rotation", "0")
+    shell("wm", "user-rotation", "lock", "0")
+    wait_for_rotation(0, "library before aspect fixtures")
+    rotation_lock = shell("wm", "user-rotation").decode().split()
+    if rotation_lock != ["lock", "0"]:
+        raise RuntimeError(f"Aspect fixture requires a portrait device lock; wm={rotation_lock}")
     for title in cases:
         click("Movies tab")
         tap(scroll_find(f"{title}, Movie", prefix=True))
