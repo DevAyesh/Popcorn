@@ -1,11 +1,36 @@
 """Regression tests for the system UI states observed on fresh emulators."""
 import unittest
+from unittest.mock import MagicMock, call, patch
 from xml.etree import ElementTree as ET
 
-from device_smoke import document_grid_folder, fullscreen_education_action
+from device_smoke import document_grid_folder, fullscreen_education_action, restore_episode_toolbar_portrait
 
 
 class EmulatorSystemUiTest(unittest.TestCase):
+    def test_restore_real_portrait_before_clearing_forced_rotation(self):
+        sequence = MagicMock()
+        with patch("device_smoke.shell", sequence.shell), patch("device_smoke.wait_for_rotation", sequence.wait):
+            restore_episode_toolbar_portrait()
+        self.assertEqual(sequence.mock_calls, [
+            call.shell("wm", "fixed-to-user-rotation", "enabled"),
+            call.shell("settings", "put", "system", "accelerometer_rotation", "0"),
+            call.shell("settings", "put", "system", "user_rotation", "0"),
+            call.shell("wm", "user-rotation", "lock", "0"),
+            call.wait(0, "episode toolbar forced portrait cleanup"),
+            call.shell("wm", "size", "reset"),
+            call.shell("wm", "density", "reset"),
+            call.shell("settings", "put", "system", "font_scale", "1.0"),
+            call.shell("wm", "fixed-to-user-rotation", "default"),
+            call.shell("wm", "user-rotation", "lock", "0"),
+            call.wait(0, "episode toolbar normal-policy portrait cleanup"),
+        ])
+
+    def test_restore_normal_policy_on_timeout_without_suppressing_failure(self):
+        with patch("device_smoke.shell") as shell, patch("device_smoke.wait_for_rotation", side_effect=RuntimeError("no portrait frame")):
+            with self.assertRaisesRegex(RuntimeError, "no portrait frame"):
+                restore_episode_toolbar_portrait()
+        shell.assert_any_call("wm", "fixed-to-user-rotation", "default")
+
     def test_open_download_child_without_selecting_storage_root(self):
         tree = ET.fromstring("""
           <hierarchy>

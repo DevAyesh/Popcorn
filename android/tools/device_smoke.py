@@ -1628,6 +1628,25 @@ def episode_controls_pass():
     record_result("validated", "Whole-series unwatch requires confirmation, covers both local seasons, and persists after rescan; light and dark screenshots captured")
 
 
+def restore_episode_toolbar_portrait():
+    # Complete the portrait transaction while the same fixed-rotation policy
+    # that created the landscape viewport still applies. Clearing it first
+    # lost the new user lock on multiple disposable Pixel 6 runners.
+    try:
+        shell("wm", "fixed-to-user-rotation", "enabled")
+        shell("settings", "put", "system", "accelerometer_rotation", "0")
+        shell("settings", "put", "system", "user_rotation", "0")
+        shell("wm", "user-rotation", "lock", "0")
+        wait_for_rotation(0, "episode toolbar forced portrait cleanup")
+    finally:
+        shell("wm", "size", "reset")
+        shell("wm", "density", "reset")
+        shell("settings", "put", "system", "font_scale", "1.0")
+        shell("wm", "fixed-to-user-rotation", "default")
+    shell("wm", "user-rotation", "lock", "0")
+    wait_for_rotation(0, "episode toolbar normal-policy portrait cleanup")
+
+
 def episode_toolbar_responsive_pass():
     profiles = (
         ("compact-font200", "640x1280", 320, 0, "2.0"),
@@ -1659,19 +1678,21 @@ def episode_toolbar_responsive_pass():
                     # size are changing. Reissue it with the real frame gate.
             open_arcane(18)
             select_arcane_season(2)
-            if find(("Grid view",), seconds=3) is None:
+            grid = find(("Grid view",), seconds=3)
+            if grid is None:
                 swipe_vertical(start=.72, finish=.57)
+            if rotation == 1:
+                # UIAutomator can report a selector when only its top edge is
+                # visible. Move it off the bottom of the short landscape view.
+                _, height = dimensions()
+                grid = find(("Grid view",), seconds=3)
+                if grid is not None and bounds(grid)[3] > height * .82:
+                    swipe_vertical(start=.73, finish=.50)
             assert_episode_toolbar(allow_stacked=True)
             shot("episode-toolbar-" + label)
             details_back()
     finally:
-        shell("wm", "fixed-to-user-rotation", "default")
-        shell("wm", "size", "reset")
-        shell("wm", "density", "reset")
-        shell("settings", "put", "system", "font_scale", "1.0")
-        shell("settings", "put", "system", "user_rotation", "0")
-        shell("wm", "user-rotation", "lock", "0")
-        wait_for_rotation(0, "episode toolbar cleanup")
+        restore_episode_toolbar_portrait()
     record_result("validated", "Episode toolbar remained inside compact 200%-font, large, tablet and landscape layouts")
 
 
