@@ -1,17 +1,21 @@
 """Functional and visual QA on a disposable Android emulator.
 
-Run from android/: python3 tools/device_smoke.py [--baseline-apk path] [--signature-motion]
+Run from android/: python3 tools/device_smoke.py [--baseline-apk path] [--signature-motion] [--android-refinement]
 The baseline APK is optional locally; CI uses a pinned, same-signature build.
 All movies, metadata and playback preferences in this script are test fixtures.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
 import shlex
+import shutil
 import struct
 import subprocess
 import time
+from tempfile import TemporaryDirectory
+from urllib.parse import quote, unquote
 from xml.etree import ElementTree as ET
 
 PACKAGE = "io.github.devayesh.popcorn"
@@ -151,36 +155,40 @@ def fixture_files():
     }
 
 
-def push_media(files):
-    folder = "/sdcard/Download/PopcornQA"
+def push_media(files, directory="PopcornQA"):
+    folder = f"/sdcard/Download/{directory}"
     shell("mkdir", "-p", folder)
     for name, payload in files.items():
-        target = f"{folder}/{name}"
+        path = Path(name)
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError(f"Unsafe fixture path {name}")
+        target = f"{folder}/{path.as_posix()}"
         try:
+            shell("mkdir", "-p", shlex.quote(str(Path(target).parent)))
             subprocess.run(["adb", "shell", f"cat > {shlex.quote(target)}"],
                            input=payload, check=True, timeout=25)
         except subprocess.CalledProcessError:
             # Google APIs test image supports root; scoped storage can deny the sync UID.
             adb("root")
             adb("wait-for-device")
-            physical = "/data/media/0/Download/PopcornQA"
-            shell("mkdir", "-p", physical)
+            physical = f"/data/media/0/Download/{directory}"
+            shell("mkdir", "-p", shlex.quote(str(Path(physical, path.parent))))
             subprocess.run(["adb", "shell", f"cat > {shlex.quote(f'{physical}/{name}')}"],
                            input=payload, check=True, timeout=25)
             shell("chown", "-R", "1023:1023", physical)
             shell("restorecon", "-R", physical)
 
 
-def choose_media_folder():
+def choose_media_folder(directory="PopcornQA"):
     n = scroll_find("Choose folder", "Change folder")
     tap(n)
-    folder = find(("PopcornQA",), seconds=5)
+    folder = find((directory,), seconds=5)
     if folder is None:
         roots = find(("Show roots", "Open navigation drawer"), seconds=5)
         if roots is not None:
             tap(roots)
         click("Downloads", "Download")
-        folder = must("PopcornQA")
+        folder = must(directory)
     tap(folder)
     click("Use this folder")
     click("Allow")
@@ -267,27 +275,70 @@ def write_private_file(relative_path, data):
     subprocess.run(["adb", "shell", command], input=data, check=True, timeout=25)
 
 
-def seed_ratings():
-    """Inject fresh synthetic cache data, not release data or provider credentials."""
+def utf16_len(value):
+    return len(value.encode("utf-16-le")) // 2
+
+
+def scoped_identity(kind, *parts):
+    return f"{kind}:" + "".join(f"{utf16_len(value)}:{value}" for value in parts)
+
+
+def sha256(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def seed_ratings(nested=False):
+    """Seed canonical metadata for the fixture's real SAF grant, never production data."""
     force_stop()
-    data = {
-        "v2:movie::coastal signal": ("Coastal Signal", 8.4, "tt98765431", 102, ["Mystery", "Drama"]),
-        "v2:movie::popcorn qa demo": ("Popcorn QA Demo", None, None, None, []),
-        "v2:tv::night shift:s1e2": ("The Night Watch", 7.6, "tt98765432", 43, ["Drama"]),
-        "v2:movie::broken format": ("Broken Format", None, None, None, []),
-    }
-    shell("run-as", PACKAGE, "mkdir", "-p", "cache/tmdb-catalog")
-    for identity, (title, rating, imdb_id, runtime, genres) in data.items():
-        h = 0
-        for char in identity:
-            h = (h * 31 + ord(char)) & 0xffffffff
-        payload = dict(id=identity, at=int(time.time() * 1000), title=title,
-                       year="2026" if rating else "", rating=rating, hasPoster=False,
-                       hasBackdrop=False, imdbId=imdb_id, runtimeMinutes=runtime, genres=genres,
-                       cast=[{"name": "Test Performer", "character": "Test Character"}] if rating else [],
-                       description="Fictional metadata for Android QA only.")
-        write_private_file(f"cache/tmdb-catalog/m-{h:x}.json", json.dumps(payload).encode())
     shared = prefs()
+    root_uri = preference(shared, "folder")
+    if not root_uri or "/tree/" not in root_uri:
+        raise RuntimeError("Metadata fixture requires an actual SAF tree grant")
+    root_doc = unquote(root_uri.split("/tree/", 1)[1])
+    now = int(time.time() * 1000)
+
+    def write_cache(prefix, identity, payload):
+        payload.update(id=identity, at=now)
+        path = f"cache/tmdb-catalog/{prefix}-{sha256(identity)}.json"
+        write_private_file(path, json.dumps(payload).encode())
+
+    def alias(kind, scope, number):
+        write_cache("a", f"v3:alias:en-US:{kind}:{sha256(scope)}", dict(tmdbId=number))
+
+    def metadata(identity, title, rating=None, imdb=None, runtime=None, air_date=None):
+        data = dict(title=title, year="2026" if rating else "", rating=rating,
+                    hasPoster=False, hasBackdrop=False, imdbId=imdb, runtimeMinutes=runtime,
+                    genres=["Drama"] if rating else [],
+                    cast=[{"name": "Test Performer", "character": "Test Character"}] if rating else [],
+                    description="Fictional metadata for Android QA only.")
+        if air_date:
+            data["airDate"] = air_date
+        write_cache("m", "v3:en-US:" + identity, data)
+
+    def movie(name, number, title, **fields):
+        uri = f"{root_uri}/document/{quote(root_doc + '/' + name, safe='')}"
+        alias("movie", scoped_identity("movie", uri), number)
+        metadata(f"movie:{number}", title, **fields)
+
+    shell("run-as", PACKAGE, "mkdir", "-p", "cache/tmdb-catalog")
+    if nested:
+        alias("tv", scoped_identity("tv-dir", root_uri, root_doc + "/Arcane"), 9300)
+        metadata("tv:9300", "Arcane", rating=9.1, imdb="tt98765001")
+        metadata("tv:9300:season:1", "QA Season One", air_date="2026-01-02")
+        metadata("tv:9300:season:1:episode:1", "The First Fixture", rating=7.4,
+                 imdb="tt98765002", runtime=40)
+        metadata("tv:9300:season:2", "QA Season Two", air_date="2026-02-03")
+        metadata("tv:9300:season:2:episode:1", "The Second Fixture", rating=8.6, runtime=43)
+    else:
+        movie("Coastal Signal.mp4", 9201, "Coastal Signal", rating=8.4, imdb="tt98765431", runtime=102)
+        movie("Popcorn QA Demo.mp4", 9202, "Popcorn QA Demo")
+        movie("Broken Format.mp4", 9203, "Broken Format")
+        alias("tv", scoped_identity("tv-title", root_uri, root_doc, "night shift", ""), 9204)
+        metadata("tv:9204", "Night Shift", rating=9.1, imdb="tt98765433")
+        metadata("tv:9204:season:1", "Night Shift: First Season", air_date="2026-03-04")
+        metadata("tv:9204:season:1:episode:2", "The Night Watch", rating=7.6,
+                 imdb="tt98765432", runtime=43)
+
     for old in list(shared):
         if old.get("name") == "tmdb_key":
             shared.remove(old)
@@ -317,7 +368,7 @@ def details_back():
 def open_series():
     click("TV Shows tab")
     click("Night Shift, TV series", "Night Shift, Series", "Night Shift", prefix=True)
-    return scroll_find("Night Shift S01E02", "S01E02", "Episode 2", prefix=True)
+    return scroll_find("Night Shift S01E02", "S01E02", "Episode 2", "The Night Watch", prefix=True)
 
 
 def play_control(*names):
@@ -436,7 +487,7 @@ def capture_theme_and_browse():
     record_result("validated", "Solid four-destination navigation, both themes and grouped series")
 
 
-def search_pass():
+def search_pass(refinement=False):
     click("Movies tab")
     click("Search")
     box = must("Search your library", "Search")
@@ -446,6 +497,24 @@ def search_pass():
     if find(("Popcorn QA Demo, Movie", "Popcorn QA Demo"), prefix=True, seconds=3) is not None:
         raise RuntimeError("Search did not filter the second movie")
     shot("after-12-search")
+    if refinement:
+        click("Coastal Signal", prefix=True)
+        must("Details")
+        details_back()
+        # The actual result opening recorded the query. Leave and reopen
+        # search at an empty query to verify the history is local and clearable.
+        click("Back")
+        must("Movies tab")
+        click("Search")
+        must("Recent searches")
+        must("Coastal")
+        click("Clear search history")
+        must("Find something to watch")
+        if find(("Recent searches",), seconds=3):
+            raise RuntimeError("Clear search history left the recent search visible")
+        tap(must("Search your library"))
+        shell("input", "text", "Coastal")
+        must("Coastal Signal", prefix=True)
     click("Clear search", "Clear")
     must("Find something to watch")
     tap(must("Search your library"))
@@ -463,6 +532,8 @@ def search_pass():
     click("Back")
     must("Movies tab")
     record_result("validated", "Search, filtering, reset to empty search, and Back")
+    if refinement:
+        record_result("validated", "Opening a real local search result adds a recent query; clearing hides it; Back returns to the previous tab")
 
 
 def assert_media_file(name):
@@ -579,8 +650,76 @@ def verify_play_pause(advance_min=1):
     return settled
 
 
-def player_pass():
-    recording = record_start("cinematic-playback", 70)
+def assert_fullscreen_video_bounds():
+    width, height = dimensions()
+    actual = bounds(must(VIDEO_SURFACE))
+    left, top, right, bottom = actual
+    if left > 2 or top > 2 or right < width - 2 or bottom < height - 2:
+        raise RuntimeError(f"Fullscreen video viewport still has window padding: {actual}, display={width}x{height}")
+    return width, height
+
+
+def capture_player_hold(name, start, end, milliseconds=850, delay=.38):
+    proc = subprocess.Popen(["adb", "shell", "input", "swipe",
+                             *(str(value) for value in (*start, *end, milliseconds))])
+    try:
+        time.sleep(delay)
+        shot(name)
+    finally:
+        if proc.wait(timeout=8) != 0:
+            raise RuntimeError(f"Android input failed while capturing {name}")
+
+
+def player_refinement_pass():
+    width, height = assert_fullscreen_video_bounds()
+    shot("player-immersive-full-bleed")
+    settle_paused()
+    seek_fraction(.20)
+    x, y = int(width * .80), int(height * .36)
+    before = elapsed_time()
+    shell(f"input tap {x} {y}; input tap {x} {y}")
+    advanced = elapsed_time()
+    if not 9 <= advanced - before <= 11:
+        raise RuntimeError(f"Right double tap did not seek ten seconds: {before}s → {advanced}s")
+    x = int(width * .20)
+    shell(f"input tap {x} {y}; input tap {x} {y}")
+    rewound = elapsed_time()
+    if not 9 <= advanced - rewound <= 11:
+        raise RuntimeError(f"Left double tap did not rewind ten seconds: {advanced}s → {rewound}s")
+
+    a, b = (int(width * .25), y), (int(width * .53), y)
+    capture_player_hold("player-horizontal-seek", a, b)
+    dragged = elapsed_time()
+    if not 8 <= dragged - rewound <= 33:
+        raise RuntimeError(f"Horizontal gesture seek did not commit on release: {rewound}s → {dragged}s")
+    for name, fraction in (("brightness", .22), ("volume", .78)):
+        start = (int(width * fraction), int(height * .42))
+        end = (start[0], int(height * .26))
+        capture_player_hold(f"player-{name}-gesture", start, end)
+        if abs(elapsed_time() - dragged) > 1:
+            raise RuntimeError(f"Vertical {name} gesture incorrectly sought the video")
+
+    play = must("Play", clickable=True)
+    tap(play)
+    # The fast gesture applies only while playing; capture the real feedback
+    # before UP, then use the same center control to pause again.
+    capture_player_hold("player-2x-while-held", (int(width * .75), y),
+                        (int(width * .75), y), milliseconds=1250, delay=.9)
+    tap(play)
+    must("Play", clickable=True)
+    play_control("Playback options")
+    tap(scroll_find("Lock controls", "Lock screen"))
+    must("Unlock controls")
+    if find(("Playback progress",), seconds=3) is not None:
+        raise RuntimeError("Locked player still exposed playback controls")
+    shot("player-lock")
+    click("Unlock controls")
+    must("Playback progress")
+    record_result("validated", "Fullscreen viewport fills the display; left/right double taps and horizontal swipe modify the real clock, vertical gestures do not seek, lock/unlock hides/restores accessible controls")
+
+
+def player_pass(refinement=False):
+    recording = record_start("cinematic-playback", 128 if refinement else 70)
     click("Movies tab")
     click("Popcorn QA Demo, Movie", "Popcorn QA Demo", prefix=True)
     click("Resume", "Play")
@@ -603,6 +742,8 @@ def player_pass():
     immersive = find(("Got it",), seconds=4)
     if immersive is not None:
         tap(immersive)
+    if refinement:
+        player_refinement_pass()
     play_control("Exit fullscreen")
     shot("after-16-player")
     key(3)
@@ -686,6 +827,25 @@ def assert_navigation_bounds(density):
             raise RuntimeError(f"{tab} is smaller than the 48dp click target")
 
 
+def wait_for_rotation(rotation, label, seconds=20):
+    """Require consecutive real frames in the requested orientation.
+
+    WM can briefly report a settled size before the app and emulator finish
+    applying the resize/density/orientation transaction. A second identical
+    frame eliminates that false ready signal; the app is not restarted.
+    """
+    deadline = time.monotonic() + seconds
+    previous = None
+    while time.monotonic() < deadline:
+        current = dimensions()
+        if (current[0] > current[1]) == (rotation == 1) and current == previous:
+            return current
+        previous = current
+        time.sleep(.6)
+    wm_lock = shell("wm", "user-rotation").decode(errors="replace").strip()
+    raise RuntimeError(f"{label} did not reach rotation {rotation}; frame={previous}, wm={wm_lock}")
+
+
 def display_pass():
     profiles = [
         ("narrow-phone-font200", "640x1280", 320, 0, "2.00"),
@@ -703,21 +863,18 @@ def display_pass():
         shell("settings", "put", "system", "font_scale", font)
         shell("settings", "put", "system", "user_rotation", str(rotation))
         shell("wm", "user-rotation", "lock", str(rotation))
-        # Rotation can lag behind the size/density/font transaction on loaded runners.
-        deadline = time.monotonic() + 14
-        while time.monotonic() < deadline:
-            width, height = dimensions()
-            if (width > height) == (rotation == 1):
-                break
-            time.sleep(.6)
-        # Do not clear state: this is a real configuration change on the same app instance.
-        time.sleep(0.8)
+        # Do not clear state; this is a real configuration change on the same app instance.
+        try:
+            wait_for_rotation(rotation, label)
+        except RuntimeError:
+            # A loaded emulator can lose the first WM request while applying
+            # density and size. Reissue it once rather than dropping coverage.
+            shell("wm", "user-rotation", "lock", str(rotation))
+            wait_for_rotation(rotation, label)
         must("Movies tab")
         click("Movies tab")
         must("Coastal Signal", prefix=True)
-        w, h = dimensions()
-        if (w > h) != (rotation == 1):
-            raise RuntimeError(f"{label} did not rotate: {w}x{h}")
+        w, h = wait_for_rotation(rotation, label, seconds=8)
         assert_navigation_bounds(density)
         shot(f"after-layout-{label}")
         record_result("validated", "Layout " + label,
@@ -980,11 +1137,266 @@ def signature_motion_pass():
     signature_reduced_motion_pass()
 
 
+def nested_fixture(start, end):
+    # The same original fixture is copied with numeric names. Independent
+    # seasons must resolve identically even though the underlying bytes match.
+    video = fixture_files()["Popcorn QA Demo.mp4"]
+    return {
+        f"Arcane/Season {season}/{episode:02d}.mp4": video
+        for season in (1, 2)
+        for episode in range(start, end + 1)
+    }
+
+
+def open_arcane(expected_count):
+    click("TV Shows tab")
+    card = must("Arcane, TV series", prefix=True, seconds=22)
+    facts = " ".join(labels(card))
+    if f"2 seasons · {expected_count} episodes" not in facts:
+        raise RuntimeError(f"Wrong series/season grouping for {expected_count} local episodes: {facts}")
+    tap(card)
+    scroll_find("Season 1")
+    scroll_find("Season 2")
+
+
+def seek_fraction(fraction):
+    x1, y1, x2, y2 = bounds(must("Playback progress"))
+    shell("input", "tap", str(x1 + round((x2 - x1) * fraction)), str((y1 + y2) // 2))
+    progress = elapsed_time()
+    if not 5 <= progress <= 65:
+        raise RuntimeError(f"Nested episode seek did not take effect: {progress}s")
+    return progress
+
+
+def nested_playback_pass():
+    # On season 1's final local episode, Next must cross to Season 2 Episode
+    # 1. Both clips can play offline and must save their own URI progress.
+    tap(scroll_find("Play Episode 3"))
+    settle_paused()
+    first = seek_fraction(.20)
+    play_control("Next episode")
+    must("S02E01", "Season 2, Episode 1", "Season 2 · Episode 1", contains=True)
+    settle_paused()
+    second = seek_fraction(.44)
+    if second - first < 8:
+        raise RuntimeError("Episode seek fixtures did not use distinguishable positions")
+    shot("nested-player-season-two")
+    play_control("Back to library")
+    must("Arcane", prefix=True)
+    entries = {unquote(name): value for name, value in resume_values(prefs()).items()}
+    for suffix, expected in (("/Arcane/Season 1/03.mp4", first), ("/Arcane/Season 2/01.mp4", second)):
+        matches = [value for name, value in entries.items() if name.endswith(suffix)]
+        if len(matches) != 1 or not expected * 1000 - 1500 <= matches[0] <= expected * 1000 + 2000:
+            raise RuntimeError(f"Incorrect independent URI resume history for {suffix}")
+    record_result("validated", "Offline player crossed from Season 1 Episode 3 to Season 2 Episode 1, with separate URI resume positions")
+
+
+def nested_library_pass():
+    directory = "PopcornNestedQA"
+    push_media(nested_fixture(1, 3), directory)
+    set_airplane(True)
+    click("Settings tab")
+    choose_media_folder(directory)
+    open_arcane(6)
+    for season in (1, 2):
+        tap(scroll_find(f"Season {season}"))
+        for episode in (1, 2, 3):
+            scroll_find(f"Play Episode {episode}")
+        shot(f"nested-six-season-{season}")
+        if season == 1:
+            details_back()
+            open_arcane(6)
+    # Reopen to reset transient scroll position, keeping the same document grant.
+    details_back()
+    open_arcane(6)
+    tap(scroll_find("Season 1"))
+    motion_clip("nested-episode-continuity", 54, nested_playback_pass)
+    details_back()
+
+    # Search through the actual UI with the local season/episode token;
+    # filenames are numeric only and therefore cannot satisfy this query.
+    click("Search")
+    tap(must("Search your library"))
+    shell("input", "text", "S02E02")
+    must("Episode 2", contains=True)
+    shot("nested-season-token-search")
+    click("Back")
+    must("TV Shows tab")
+
+    push_media(nested_fixture(4, 9), directory)
+    click("Settings tab")
+    must("Appearance")
+    tap(scroll_find("Refresh library"))
+    must("0 movies · 18 episodes", seconds=25)
+    open_arcane(18)
+    for season in (1, 2):
+        # Scroll near the season buttons again instead of assuming their
+        # screen coordinates remain fixed after viewing the later episodes.
+        tap(scroll_find(f"Season {season}"))
+        scroll_find("Play Episode 9", attempts=5)
+        shot(f"nested-eighteen-season-{season}")
+        if season == 1:
+            details_back()
+            open_arcane(18)
+    details_back()
+    record_result("validated", "Real SAF picker: one nested show with two seasons, six local episodes, then eighteen after refresh; local season/episode search")
+
+
+def nested_metadata_pass():
+    # Same folder/filename in adjacent seasons, distinct canonical scores.
+    # No active network is needed; all assertions go through real Compose UI.
+    seed_ratings(nested=True)
+    for season, score, name, season_name in (
+        (1, "7.4", "The First Fixture", "QA Season One"),
+        (2, "8.6", "The Second Fixture", "QA Season Two"),
+    ):
+        open_arcane(18)
+        scroll_find("TMDB 9.1", contains=True)
+        tap(scroll_find(f"Season {season}"))
+        scroll_find(season_name)
+        scroll_find(f"TMDB {score}", contains=True)
+        shot(f"nested-metadata-season-{season}-episode-row")
+        tap(scroll_find(name))
+        must(f"TMDB {score}", contains=True)
+        shot(f"nested-metadata-season-{season}-episode-detail")
+        if season == 1:
+            scroll_find("View on IMDb")
+        else:
+            # Inspect the complete short fixture's details, not just the
+            # header: there must not be a borrowed series IMDb link.
+            for _ in range(3):
+                if find(("View on IMDb",), seconds=3):
+                    raise RuntimeError("An episode without an IMDb ID inherited a parent link")
+                swipe_vertical()
+        details_back()
+        details_back()
+    record_result("validated", "Offline scoped TMDB fixture: series 9.1; season-specific headings; distinct 7.4 and 8.6 episode row/detail scores; missing IMDb ID not fabricated")
+
+
+def dock_press_capture_pass():
+    # UIAutomator waits for a settled hierarchy, so intermediate-frame
+    # clipping/overlap is evidence to review in the screen recording.
+    ordered = [
+        ("Movies tab", "Coastal Signal"),
+        ("TV Shows tab", "Night Shift"),
+        ("Settings tab", "Appearance"),
+        ("Home tab", "Continue watching"),
+        ("Settings tab", "Appearance"),
+        ("Movies tab", "Coastal Signal"),
+    ]
+    for theme in ("Light", "Dark"):
+        settings_mode(theme)
+        click("Home tab")
+        must("Continue watching")
+
+        def press():
+            for index, (target, expected) in enumerate(ordered):
+                x, y = tab_center(target)
+                # Dispatch a real stationary touch, capture while the
+                # selectable press is still active, and verify the destination
+                # after release. No private Compose state is injected.
+                proc = subprocess.Popen(["adb", "shell", "input", "swipe",
+                                         str(x), str(y), str(x), str(y), "650"])
+                try:
+                    time.sleep(.32)
+                    shot(f"refinement-dock-{theme.lower()}-held-{index}")
+                finally:
+                    if proc.wait(timeout=8) != 0:
+                        raise RuntimeError(f"Unable to hold {target}")
+                must(expected, prefix=True)
+            shot(f"refinement-dock-{theme.lower()}-settled")
+        motion_clip(f"refinement-dock-press-fadethrough-{theme.lower()}", 65, press)
+    record_result("validated", "All destinations remained selectable after actual press-and-hold, direct jumps, and reversal in both themes",
+                  "See device frames for visual checks of the rounded press feedback and fade-through")
+
+
+def aspect_fixture_pass():
+    # Use visible test bars, not blank frames, so cropping and letterbox
+    # behavior are distinguishable in the actual recorded display.
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        record_result("not_captured", "Four player aspect-ratio renders", "ffmpeg is unavailable on this test runner")
+        return
+    directory = "PopcornAspectQA"
+    cases = {"Wide HD": (320, 180), "Classic Four Three": (320, 240),
+             "Cinema Scope": (384, 160), "Vertical Video": (180, 320)}
+    with TemporaryDirectory() as tmp:
+        media = {}
+        captions = Path(tmp) / "captions.srt"
+        captions.write_text("1\n00:00:00,000 --> 00:00:15,000\nPopcorn QA subtitle\n", encoding="utf-8")
+        for title, (width, height) in cases.items():
+            name = f"{title}.mp4"
+            target = Path(tmp) / name
+            streams = []
+            if title == "Wide HD":
+                streams = ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+                           "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=44100",
+                           "-i", str(captions), "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s",
+                           "-c:a", "aac", "-c:s", "mov_text",
+                           "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=spa",
+                           "-metadata:s:s:0", "language=eng"]
+            subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error",
+                            "-f", "lavfi", "-i", f"testsrc2=size={width}x{height}:rate=15",
+                            *streams, "-t", "16", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                            "-movflags", "+faststart", str(target)],
+                           check=True, timeout=30)
+            media[name] = target.read_bytes()
+        push_media(media, directory)
+    click("Settings tab")
+    choose_media_folder(directory)
+    for title in cases:
+        click("Movies tab")
+        tap(scroll_find(f"{title}, Movie", prefix=True))
+        click("Play")
+        settle_paused()
+        play_control("Enter fullscreen")
+        assert_fullscreen_video_bounds()
+        shot("player-aspect-fit-" + title.lower().replace(" ", "-"))
+        if title == "Wide HD":
+            play_control("Playback options")
+            click("Audio tracks")
+            click("Spanish")
+            play_control("Playback options")
+            click("Audio tracks")
+            must("Spanish, selected")
+            shot("player-audio-track-selected")
+            key(4)
+            play_control("Subtitles")
+            click("English")
+            play_control("Subtitles")
+            must("English, selected")
+            shot("player-subtitle-track-selected")
+            key(4)
+            record_result("validated", "Media3 selected a distinct Spanish audio track and an English embedded subtitle in a real local clip")
+        if title == "Cinema Scope":
+            play_control("Playback options")
+            click("Video fit", "Resize mode", "Resize")
+            click("Zoom", prefix=True)
+            assert_fullscreen_video_bounds()
+            shot("player-aspect-zoom-cinema-scope")
+            play_control("Playback options")
+            click("Video fit", "Resize mode", "Resize")
+            click("Fit", prefix=True)
+        if title == "Vertical Video":
+            play_control("Rotate screen")
+            wait_for_rotation(1, "fullscreen player landscape", seconds=18)
+            assert_fullscreen_video_bounds()
+            shot("player-aspect-vertical-landscape")
+        play_control("Back to library")
+        if find(("Movies tab",), seconds=4) is None:
+            details_back()
+        if title == "Vertical Video":
+            wait_for_rotation(0, "returning from fullscreen to portrait library", seconds=18)
+    record_result("validated", "Actual test clips: 16:9, 4:3, 2.4:1 and 9:16 in fullscreen; crop/fit controls and rotation return",
+                  "Screenshots show the fit and crop geometry; compare rendered frames rather than inferring pixel dimensions from the control state")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk", type=Path, default=Path("app/build/outputs/apk/debug/app-debug.apk"))
     parser.add_argument("--baseline-apk", type=Path)
     parser.add_argument("--signature-motion", action="store_true")
+    parser.add_argument("--android-refinement", action="store_true")
     args = parser.parse_args()
     if not args.apk.is_file() or (args.baseline_apk and not args.baseline_apk.is_file()):
         parser.error("Requested APK is missing")
@@ -1000,14 +1412,23 @@ def main():
         old = baseline_pass(args.baseline_apk) if args.baseline_apk else None
         after_start(args.apk, old)
         capture_theme_and_browse()
-        search_pass()
+        if args.android_refinement:
+            motion_clip("refinement-search-lens", 105, lambda: search_pass(True))
+        else:
+            search_pass()
         metadata_pass()
-        player_pass()
+        player_pass(args.android_refinement)
         follow_system_pass()
         if args.signature_motion:
             signature_motion_pass()
+        if args.android_refinement:
+            dock_press_capture_pass()
         recovery_pass()
         display_pass()
+        if args.android_refinement:
+            nested_library_pass()
+            nested_metadata_pass()
+            aspect_fixture_pass()
         clean_install_empty()
     except Exception as error:
         record_result("not_captured", "Suite interrupted", str(error))
