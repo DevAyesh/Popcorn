@@ -31,6 +31,17 @@ android {
         sourceSets.getByName("debug").assets.srcDir(overlay)
     }
     buildFeatures { compose = true }
+    buildTypes {
+        getByName("release") {
+            // Keep the development/debug APK unchanged. Signing remains external.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
