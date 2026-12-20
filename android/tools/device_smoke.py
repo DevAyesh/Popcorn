@@ -179,7 +179,7 @@ def push_media(files, directory="PopcornQA"):
             shell("restorecon", "-R", physical)
 
 
-def choose_media_folder(directory="PopcornQA"):
+def choose_media_folder(directory="PopcornQA", parent=None):
     n = scroll_find("Choose folder", "Change folder")
     tap(n)
     folder = find((directory,), seconds=5)
@@ -188,6 +188,8 @@ def choose_media_folder(directory="PopcornQA"):
         if roots is not None:
             tap(roots)
         click("Downloads", "Download")
+        if parent is not None:
+            click(parent)
         folder = must(directory)
     tap(folder)
     click("Use this folder")
@@ -1205,10 +1207,14 @@ def nested_playback_pass():
 
 def nested_library_pass():
     directory = "PopcornNestedQA"
-    push_media(nested_fixture(1, 3), directory)
+    # DocumentsUI reopens inside the last granted PopcornQA tree. On API 34
+    # the Download parent is disabled for tree selection, so keep the second
+    # independent fixture tree discoverable inside that remembered location.
+    fixture_path = f"PopcornQA/{directory}"
+    push_media(nested_fixture(1, 3), fixture_path)
     set_airplane(True)
     click("Settings tab")
-    choose_media_folder(directory)
+    choose_media_folder(directory, parent="PopcornQA")
     open_arcane(6)
     for season in (1, 2):
         tap(scroll_find(f"Season {season}"))
@@ -1235,7 +1241,7 @@ def nested_library_pass():
     click("Back")
     must("TV Shows tab")
 
-    push_media(nested_fixture(4, 9), directory)
+    push_media(nested_fixture(4, 9), fixture_path)
     click("Settings tab")
     must("Appearance")
     tap(scroll_find("Refresh library"))
