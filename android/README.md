@@ -1,7 +1,7 @@
 # Popcorn 3 on Android
 
 Popcorn turns a folder of local movies and episodes into a cinematic media library.
-The 3.0 preview replaces the Android browsing, details, search, and settings UI
+The Android preview replaces the Android browsing, details, search, and settings UI
 with Kotlin/Jetpack Compose. It keeps the existing Media3 player and native
 Android storage permissions, playback history, theme preference and TMDB key.
 The macOS and Linux applications are unchanged.
@@ -46,9 +46,42 @@ IMDb links are external; their presence does not make TMDB scores IMDb scores.
 ## Implementation boundaries
 
 The Compose migration retains Android Views for the existing Media3 playback
-surface and local frame extraction where appropriate. There is no second
+surface. Library cards render local frames in Compose. There is no second
 player or separate artwork service. Editorial hierarchy and compact animated
 controls use stable Material 3 primitives, not a requirement to upgrade the
 platform or use unreleased Expressive components. The generated desktop-derived
-palette remains intact. No manual TMDB re-matching or desktop mpv codec parity
-is implied by this preview.
+palette remains intact. Desktop mpv codec parity is not implied.
+
+## Signature motion preview
+
+The existing Android branch now includes the optional rounded wordmark launch,
+elastic floating dock, in-place circular theme reveal and gesture-driven Popcorn
+refresh. See [signature motion](docs/signature-motion.md) for editable artwork,
+timings, reduced-motion behavior and device testing.
+
+
+## Android library and playback update
+
+- Recognizes TV series and seasons using authorized folder names as well as
+  episode filenames. Local playback and history stay tied to the original URI.
+- Shows distinct TMDB series, season and episode information. **Fix match** in
+  eligible Details screens stores a local selection separately from the cache.
+- Adds Lens Reveal search with local, clearable recent searches; the floating
+  dock remains solid and retains its elastic indicator.
+- The Media3 player fills its fullscreen viewport and keeps controls out of
+  system insets. Fit preserves the aspect ratio; cropping is optional.
+
+[Android refinements](docs/android-refinements.md) ·
+[TMDB matching](docs/tmdb-catalog.md) · [Playback controls](docs/playback-motion.md)
+
+## Performance verification
+
+See the [performance audit](docs/performance-audit.md) for measured packaging evidence,
+remaining limits, and the [repeatable emulator benchmark](docs/performance-bench.md).
+
+## Release and update compatibility
+
+For the protected Android release workflow, signing enrollment, versioning,
+APK certificate compatibility and Play internal testing, read
+[Android distribution and signing](docs/release-signing.md). CI debug APKs are
+not a stable signing lineage; unsigned artifacts need signing before installation.

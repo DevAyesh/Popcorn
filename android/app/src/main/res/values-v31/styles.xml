@@ -1,8 +1,7 @@
 <resources>
     <style name="CinemaDarkSplash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/cinema_start_dark</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/cinema_splash_active</item>
-        <item name="windowSplashScreenAnimationDuration">327</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/cinema_splash_static</item>
         <item name="postSplashScreenTheme">@style/PopcornDarkTheme</item>
         <item name="android:statusBarColor">@color/cinema_start_dark</item>
         <item name="android:navigationBarColor">@color/cinema_start_dark</item>
@@ -12,8 +11,7 @@
 
     <style name="CinemaLightSplash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/cinema_start_light</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/cinema_splash_active</item>
-        <item name="windowSplashScreenAnimationDuration">327</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/cinema_splash_static</item>
         <item name="postSplashScreenTheme">@style/PopcornLightTheme</item>
         <item name="android:statusBarColor">@color/cinema_start_light</item>
         <item name="android:navigationBarColor">@color/cinema_start_light</item>

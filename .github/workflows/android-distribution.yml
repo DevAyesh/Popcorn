@@ -1,0 +1,110 @@
+name: Android distribution
+
+on:
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign the APK after protected release approval
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: popcorn-android-distribution
+  cancel-in-progress: false
+
+jobs:
+  unsigned:
+    # The Android feature branch retains secret-free PR verification. A
+    # distribution is prepared only from reviewed, protected main code.
+    if: github.repository == 'DevAyesh/Popcorn' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Test signing safety gates without credentials
+        run: python3 -m unittest discover -s android/tools -p 'test_package_release.py'
+      - name: Build unsigned optimized APK and AAB
+        working-directory: android
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          ./gradlew --no-daemon :app:assembleRelease :app:bundleRelease
+          output="$RUNNER_TEMP/popcorn-unsigned"
+          mkdir -- "$output"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$output/popcorn-release-unsigned.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "$output/popcorn-upload-unsigned.aab"
+          cp docs/android-release-notes.md "$output/RELEASE-NOTES.md"
+          printf '%s\n' "$GITHUB_SHA" >"$output/SOURCE-COMMIT.txt"
+          printf '%s\n' 'The APK is not installable unsigned. The AAB is an unsigned upload input, not an installer.' >"$output/UNSIGNED.txt"
+          (cd "$output" && sha256sum popcorn-release-unsigned.apk popcorn-upload-unsigned.aab >SHA256SUMS.txt)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: popcorn-android-UNSIGNED
+          path: ${{ runner.temp }}/popcorn-unsigned/
+          if-no-files-found: error
+
+  signed-apk:
+    if: inputs.sign && github.repository == 'DevAyesh/Popcorn' && github.ref == 'refs/heads/main' && github.ref_protected
+    needs: unsigned
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Create before use, protect with required reviewers, allow main only, and
+    # store signing secrets at this environment scope, never repository-wide.
+    environment: android-release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: android/tools/package_release.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: 'false'
+      - run: sdkmanager 'build-tools;35.0.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: popcorn-android-UNSIGNED
+          path: ${{ runner.temp }}/popcorn-unsigned
+      - name: Verify provenance and input checksums
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/popcorn-unsigned"
+          test "$(cat SOURCE-COMMIT.txt)" = "$GITHUB_SHA"
+          sha256sum --check SHA256SUMS.txt
+      - name: Sign and verify the APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          POPCORN_ANDROID_RELEASE_CERT_SHA256: ${{ vars.POPCORN_ANDROID_RELEASE_CERT_SHA256 }}
+          POPCORN_ANDROID_LAST_DISTRIBUTED_VERSION_CODE: ${{ vars.POPCORN_ANDROID_LAST_DISTRIBUTED_VERSION_CODE }}
+        run: |
+          bash android/tools/package_release.sh "$ANDROID_HOME/build-tools/35.0.0" \
+            "$RUNNER_TEMP/popcorn-unsigned/popcorn-release-unsigned.apk" \
+            "$RUNNER_TEMP/popcorn-unsigned/RELEASE-NOTES.md" "$RUNNER_TEMP/popcorn-signed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: popcorn-android-SIGNED
+          path: ${{ runner.temp }}/popcorn-signed/
+          if-no-files-found: error

@@ -11,6 +11,32 @@ internal object TmdbQuery {
 
     data class Episode(val season: Int, val number: Int)
 
+    fun episodeFromFilm(film: Film): Episode? {
+        val season = film.identity.season ?: return null
+        val episode = film.identity.episodeNumber ?: return null
+        return Episode(season, episode)
+    }
+
+    fun fromFilm(film: Film): Title = if (film.episode) {
+        Title(film.identity.seriesTitle.orEmpty().take(180), film.identity.seriesYear)
+    } else movieTitle(film.name)
+
+    /** Keep normal title numbers (e.g. Wonder Woman 1984). A bracketed year or
+     * a release-style separator is stronger evidence than an ordinary space. */
+    internal fun movieTitle(name: String): Title {
+        val candidate = title(name, tv = false)
+        val year = candidate.year ?: return candidate
+        val display = LibraryRules.title(name)
+        val stem = display.substring(0, noise.find(display)?.range?.first ?: display.length).trim()
+        val number = Regex("""(?<!\d)$year(?!\d)""").findAll(stem).lastOrNull() ?: return candidate
+        val marker = stem.getOrNull(number.range.first - 1)
+        val suffix = stem.substring(number.range.last + 1)
+        val inBrackets = marker == '(' && suffix.startsWith(")") || marker == '[' && suffix.startsWith("]")
+        val releaseSeparator = Regex("""[._]$year(?=[._ -])|\s-\s$year(?=[.\s])""")
+        return if (inBrackets || releaseSeparator.containsMatchIn(name)) candidate
+        else Title(stem.take(180), null)
+    }
+
     fun episodeOf(name: String): Episode? =
         LibraryRules.episodeInfo(name)?.let { Episode(it.season, it.number) }
 

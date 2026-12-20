@@ -3,6 +3,7 @@ package io.github.devayesh.popcorn
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.AtomicFile
+import android.util.LruCache
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -11,19 +12,79 @@ import java.io.File
 internal class TmdbDiskCache(private val directory: File) {
     data class Entry(val value: TmdbClient.Metadata, val fetched: Long)
 
-    private fun prefix(id: String) = "m-${id.hashCode().toUInt().toString(16)}"
+    private fun prefix(id: String) = "m-${TmdbRefreshPolicy.digest(id)}"
 
-    fun read(id: String): Entry? = runCatching {
+    data class Match(val tmdbId: Int, val fetched: Long)
+
+    private var writesUntilPrune = 1
+    private val recentMatches = LruCache<String, Match>(96)
+
+    fun readMatch(id: String): Match? {
+        recentMatches.get(id)?.let { return it }
+        return runCatching {
+            val file = File(directory, "a-${TmdbRefreshPolicy.digest(id)}.json")
+            val data = JSONObject(file.readText())
+            val tmdbId = data.optInt("tmdbId")
+            if (data.optString("id") != id || tmdbId <= 0) null
+            else Match(tmdbId, data.getLong("at")).also { recentMatches.put(id, it) }
+        }.getOrNull()
+    }
+
+    fun writeMatch(id: String, match: Match) = runCatching {
+        directory.mkdirs()
+        val file = AtomicFile(File(directory, "a-${TmdbRefreshPolicy.digest(id)}.json"))
+        val stream = file.startWrite()
+        try {
+            stream.write(JSONObject().put("id", id).put("tmdbId", match.tmdbId)
+                .put("at", match.fetched).toString().toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+        } catch (e: Exception) {
+            file.failWrite(stream)
+            throw e
+        }
+        recentMatches.put(id, match)
+        maybePrune()
+    }.getOrNull()
+
+    private fun maybePrune() {
+        if (--writesUntilPrune > 0) return
+        // One scan on startup, then one per batch. The serialized writer permits
+        // at most seven extra entries between sweeps.
+        writesUntilPrune = 8
+        val entries = directory.listFiles().orEmpty()
+            .filter { it.extension == "json" && (it.name.startsWith("m-") || it.name.startsWith("a-")) }
+            .map { it to it.lastModified() }
+            .groupBy { (file, _) -> file.name.first() }
+        for ((prefix, group) in entries) {
+            for ((file, _) in group.sortedByDescending { (_, modified) -> modified }.drop(TmdbRefreshPolicy.MAX_DISK_ENTRIES)) {
+                file.delete()
+                if (prefix == 'm') {
+                    File(directory, file.nameWithoutExtension + ".jpg").delete()
+                    File(directory, file.nameWithoutExtension + ".backdrop.jpg").delete()
+                }
+            }
+        }
+    }
+
+    fun read(id: String, use: TmdbImageUse = TmdbImageUse.Full): Entry? = runCatching {
         val name = prefix(id)
         val file = File(directory, "$name.json")
         if (!file.isFile) return null
         val data = JSONObject(file.readText())
         if (data.optString("id") != id) return null
-        val poster = if (data.optBoolean("hasPoster")) BitmapFactory.decodeFile(File(directory, "$name.jpg").path)
-            else null
-        val backdrop = if (data.optBoolean("hasBackdrop")) BitmapFactory.decodeFile(
-            File(directory, "$name.backdrop.jpg").path
-        ) else null
+        fun decodePoster() = if (data.optBoolean("hasPoster")) BitmapFactory.decodeFile(File(directory, "$name.jpg").path) else null
+        fun decodeBackdrop(): Bitmap? {
+            if (!data.optBoolean("hasBackdrop")) return null
+            val path = File(directory, "$name.backdrop.jpg").path
+            if (use != TmdbImageUse.CompactEpisode) return BitmapFactory.decodeFile(path)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 300) sample *= 2
+            return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+        }
+        val (poster, backdrop) = use.images(::decodePoster, ::decodeBackdrop)
         val genres = data.optJSONArray("genres")?.let { names ->
             (0 until minOf(names.length(), 5)).mapNotNull { i ->
                 names.optString(i).take(60).takeIf { !names.isNull(i) && it.isNotBlank() }
@@ -46,7 +107,8 @@ internal class TmdbDiskCache(private val directory: File) {
                 data.getString("title"), data.getString("year"),
                 data.optDouble("rating").takeIf { it in 0.0..10.0 },
                 data.getString("description"), poster, TmdbQuery.imdbId(data.optString("imdbId")),
-                backdrop, genres, data.optInt("runtimeMinutes").takeIf { it in 1..1440 }, cast
+                backdrop, genres, data.optInt("runtimeMinutes").takeIf { it in 1..1440 }, cast,
+                airDate = data.optString("airDate").takeUnless { it == "null" }.orEmpty()
             ),
             data.getLong("at")
         )
@@ -66,7 +128,7 @@ internal class TmdbDiskCache(private val directory: File) {
             val data = JSONObject().put("id", id).put("at", now).put("title", item.title)
                 .put("year", item.year).put("rating", item.rating).put("description", item.description)
                 .put("imdbId", item.imdbId).put("genres", JSONArray(item.genres))
-                .put("cast", cast).put("runtimeMinutes", item.runtimeMinutes)
+                .put("cast", cast).put("runtimeMinutes", item.runtimeMinutes).put("airDate", item.airDate)
                 .put("hasPoster", hasPoster).put("hasBackdrop", hasBackdrop)
             val metadata = AtomicFile(File(directory, "$name.json"))
             val stream = metadata.startWrite()
@@ -76,13 +138,7 @@ internal class TmdbDiskCache(private val directory: File) {
             } catch (_: Exception) {
                 metadata.failWrite(stream)
             }
-            val extra = directory.listFiles().orEmpty().filter { it.extension == "json" }
-                .sortedByDescending(File::lastModified).drop(TmdbRefreshPolicy.MAX_DISK_ENTRIES)
-            for (file in extra) {
-                file.delete()
-                File(directory, file.nameWithoutExtension + ".jpg").delete()
-                File(directory, file.nameWithoutExtension + ".backdrop.jpg").delete()
-            }
+            maybePrune()
         }
     }
 
@@ -92,8 +148,17 @@ internal class TmdbDiskCache(private val directory: File) {
             file.delete()
             return false
         }
+        val atomic = AtomicFile(file)
         return runCatching {
-            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            val stream = atomic.startWrite()
+            try {
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, stream))
+                atomic.finishWrite(stream)
+                true
+            } catch (e: Exception) {
+                atomic.failWrite(stream)
+                throw e
+            }
         }.getOrDefault(false)
     }
 }

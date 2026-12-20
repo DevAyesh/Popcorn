@@ -42,4 +42,12 @@ class TmdbQueryTest {
         assertEquals(TmdbQuery.Title("", null), TmdbQuery.title("S01E02.mp4", true))
         assertNull(TmdbQuery.episodeOf("Night.Shift.S01E02-E03.1080p.mp4"))
     }
+    @Test fun keepsMeaningfulMovieNumbersButReadsExplicitReleaseYears() {
+        assertEquals(TmdbQuery.Title("Blade Runner 2049", null), TmdbQuery.movieTitle("Blade Runner 2049.mkv"))
+        assertEquals(TmdbQuery.Title("Wonder Woman 1984", null), TmdbQuery.movieTitle("Wonder Woman 1984.mp4"))
+        assertEquals(TmdbQuery.Title("2012", null), TmdbQuery.movieTitle("2012.mkv"))
+        assertEquals(TmdbQuery.Title("Dune", 2021), TmdbQuery.movieTitle("Dune (2021).mkv"))
+        assertEquals(TmdbQuery.Title("Dune Part Two", 2024),
+            TmdbQuery.movieTitle("Dune.Part.Two.2024.2160p.WEB-DL.mkv"))
+    }
 }

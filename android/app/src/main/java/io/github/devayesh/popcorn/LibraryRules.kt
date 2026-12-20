@@ -4,14 +4,7 @@ import java.util.Locale
 
 internal object LibraryRules {
     private val extensions = setOf("mp4", "m4v", "mkv", "mov", "webm", "ts", "m2ts", "avi", "wmv", "flv", "mpg", "mpeg", "3gp")
-    private val episodeToken = Regex(
-        """(?i)(?<![\p{L}\p{N}])(?:s(\d{1,2})e(\d{1,3})|(\d{1,2})x(\d{1,3}))(?![\p{L}\p{N}])"""
-    )
-    private val compactRange = Regex("""(?i)(?<![\p{L}\p{N}])s\d{1,2}(?:e\d{1,3}){2,}(?![\p{L}\p{N}])""")
-    private val extraEpisode = Regex("""(?i)^\s*[-+&/]\s*(?:e\d{1,3}|\d{1,3})(?![\p{L}\p{N}])""")
-    private val technicalTag = Regex("""(?i)\b(?:2160p|1080p|720p|480p|web[ -]?(?:dl|rip)|bluray|hdr10?|x26[45]|hevc|dvdrip)\b""")
-    private val softSpace = Regex("""\s+""")
-
+    private val separatorRuns = Regex("[._]+")
     data class EpisodeInfo(val seriesTitle: String, val season: Int, val number: Int, val episodeTitle: String?)
     data class Season<T>(val number: Int, val episodes: List<T>)
     data class Series<T>(val title: String, val seasons: List<Season<T>>)
@@ -22,33 +15,41 @@ internal object LibraryRules {
         mime?.startsWith("video/") == true ||
             name.substringAfterLast('.', "").lowercase(Locale.ROOT) in extensions
 
-    fun isEpisode(name: String): Boolean = title(name).let {
-        episodeToken.containsMatchIn(it) || compactRange.containsMatchIn(it)
-    }
+    fun isEpisode(name: String): Boolean = MediaResolver.resolve(name).isEpisode
 
     fun title(name: String): String {
         // Only remove known media extensions, so dotted extensionless names are preserved.
         val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val stem = if (extension in extensions) name.substringBeforeLast('.') else name
-        return stem.replace(Regex("[._]+"), " ").trim().ifBlank { name }
+        return stem.replace(separatorRuns, " ").trim().ifBlank { name }
     }
 
-    fun episodeInfo(name: String): EpisodeInfo? {
-        val text = title(name)
-        val token = episodeToken.findAll(text).singleOrNull() ?: return null
-        val suffix = text.substring(token.range.last + 1)
-        // A multi-episode filename can still be browsed as a local file, but must not
-        // inherit either episode's TMDB data or be assigned to an arbitrary episode.
-        if (extraEpisode.containsMatchIn(suffix)) return null
-        val season = (token.groups[1] ?: token.groups[3])?.value?.toIntOrNull() ?: return null
-        val number = (token.groups[2] ?: token.groups[4])?.value?.toIntOrNull() ?: return null
-        if (number < 1) return null
-        val prefix = text.substring(0, token.range.first).trim(' ', '-', ':', '–', '—')
-        val series = prefix.takeIf { it.any(Char::isLetter) } ?: return null
-        val cut = technicalTag.find(suffix)?.range?.first ?: suffix.length
-        val episode = suffix.substring(0, cut).trim(' ', '-', ':', '–', '—', '(', '[', ')', ']')
-            .takeIf { it.any(Char::isLetter) }
-        return EpisodeInfo(series.replace(softSpace, " "), season, number, episode)
+    /** Compatibility for standalone filenames; Film consumers use the scoped identity. */
+    fun episodeInfo(name: String): EpisodeInfo? = MediaResolver.resolve(name).let { resolved ->
+        resolved.episodeInfo?.let { info ->
+            resolved.seriesYear?.let { info.copy(seriesTitle = "${info.seriesTitle} ($it)") } ?: info
+        }
+    }
+
+    fun groupResolvedEpisodes(films: Iterable<Film>, checkpoint: () -> Unit = {}): EpisodeGroups<Film> {
+        val groups = linkedMapOf<String, MutableList<Film>>()
+        val ungrouped = mutableListOf<Film>()
+        for (film in films) {
+            checkpoint()
+            val key = film.localGroupKey
+            if (key == null) ungrouped += film else groups.getOrPut(key) { mutableListOf() }.add(film)
+        }
+        val series = groups.values.map { entries ->
+            checkpoint()
+            val seasons = entries.groupBy { requireNotNull(it.identity.season) }.toSortedMap().map { (number, episodes) ->
+                Season(number, episodes.sortedWith { first, second ->
+                    checkpoint()
+                    localEpisodeOrder.compare(first, second)
+                })
+            }
+            Series(entries.first().identity.seriesTitle ?: "Unidentified series", seasons)
+        }.sortedBy { it.title.lowercase(Locale.ROOT) }
+        return EpisodeGroups(series, ungrouped.toList())
     }
 
     /**

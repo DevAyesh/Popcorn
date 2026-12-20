@@ -4,6 +4,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TmdbRefreshPolicyTest {
+    @Test fun digestRetainsTheExistingOnDiskIdentifierFormat() {
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            TmdbRefreshPolicy.digest("abc"))
+    }
+
     @Test fun refreshesAtTheBoundaryAndAfterClockRollback() {
         val now = 2 * TmdbRefreshPolicy.FRESH_MS
         assertTrue(TmdbRefreshPolicy.fresh(now, now))

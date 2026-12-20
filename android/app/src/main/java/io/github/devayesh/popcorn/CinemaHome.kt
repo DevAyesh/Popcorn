@@ -21,6 +21,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,13 +31,15 @@ import androidx.compose.ui.unit.dp
 internal fun CinemaHome(
     films: List<Film>, scanning: Boolean, message: String, artwork: VideoArtwork, tmdb: TmdbClient,
     apiKey: String?, resumeAt: (Film) -> Long, durationOf: (Film) -> Long, watched: (Film) -> Boolean,
-    chooseFolder: () -> Unit, onPlay: (Film) -> Unit, onDetails: (Film) -> Unit, state: LazyListState,
+    chooseFolder: () -> Unit, onPlay: (Film) -> Unit, onDetails: (Film) -> Unit,
+    onSeriesDetails: (Film, String, List<Film>) -> Unit, state: LazyListState,
 ) {
     val sorted = remember(films) { films.sortedByDescending(Film::modified) }
-    val inProgress = remember(films, resumeAt, watched) { sorted.filter { !watched(it) && resumeAt(it) > 0 }.take(12) }
+    val inProgress = remember(films, resumeAt, watched) { sorted.asSequence().filter { !watched(it) && resumeAt(it) > 0 }.take(12).toList() }
     val feature = sorted.firstOrNull { it !in inProgress } ?: sorted.firstOrNull()
-    val more = remember(sorted, feature, inProgress) {
-        sorted.asSequence().filter { it != feature && it !in inProgress }.take(16).toList()
+    val more = remember(films) {
+        recentShelf(films, seriesKey = { it.identity.seriesKey?.takeIf { _ -> it.identity.seriesTitle != null } },
+            fileKey = { it.uri.toString() }, modified = Film::modified, limit = 16)
     }
     val warning = message.takeIf { it.startsWith("Could not") || it.startsWith("No video files") || it.contains("first 10,000") }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -67,15 +70,21 @@ internal fun CinemaHome(
             }
             if (more.isNotEmpty()) item("recent") {
                 Column(Modifier.padding(top = 24.dp)) {
-                    SectionHeading(if (more.any { it.modified > 0 }) "Recently modified" else "In your library")
+                    SectionHeading("Recently modified")
                     Spacer(Modifier.height(9.dp))
                     LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(more, key = { it.uri.toString() }) { film ->
+                        items(more, key = { it.key }, contentType = { if (it.series) "series" else "movie" }) { tile ->
+                            val film = tile.representative
+                            val title = film.identity.seriesTitle.takeIf { tile.series } ?: film.title
+                            val label = if (tile.series) "$title, TV series, ${tile.members.size} local episodes" else title
                             Column(Modifier.width(108.dp).clip(RoundedCornerShape(10.dp))
-                                .clickable(role = Role.Button) { onDetails(film) }) {
-                                CinemaArtwork(film, false, artwork, tmdb, apiKey,
+                                .clickable(role = Role.Button) {
+                                    if (tile.series) onSeriesDetails(film, title, tile.members) else onDetails(film)
+                                }.semantics { contentDescription = label }) {
+                                CinemaArtworkContent(film, false, artwork,
+                                    rememberCinemaMetadata(film, tmdb, apiKey, series = tile.series),
                                     Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)))
-                                Text(prettyTitle(film), Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall,
+                                Text(title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -92,18 +101,19 @@ private fun SectionHeading(text: String) {
         style = MaterialTheme.typography.titleLarge)
 }
 
-private fun episodeLine(film: Film): String? = LibraryRules.episodeInfo(film.name)?.let {
-    listOfNotNull(if (it.season == 0) "Specials" else "Season ${it.season}", "Episode ${it.number}").joinToString(" · ")
-}
+private fun episodeLine(film: Film): String? = listOfNotNull(
+    film.identity.season?.let { if (it == 0) "Specials" else "Season $it" },
+    film.identity.episodeNumber?.let { "Episode $it" },
+).joinToString(" · ").takeIf(String::isNotBlank)
 
-private fun prettyTitle(film: Film) = LibraryRules.episodeInfo(film.name)?.seriesTitle ?: film.title
+private fun prettyTitle(film: Film) = film.identity.seriesTitle ?: film.title
 
 @Composable
 private fun Feature(
     film: Film, artwork: VideoArtwork, tmdb: TmdbClient, key: String?, position: Long,
     onPlay: (Film) -> Unit, onDetails: (Film) -> Unit
 ) {
-    val meta = rememberCinemaMetadata(film, tmdb, key)
+    val meta = rememberCinemaMetadata(film, tmdb, key, wide = true)
     val colors = MaterialTheme.colorScheme
     val config = LocalConfiguration.current
     val fontScale = LocalDensity.current.fontScale

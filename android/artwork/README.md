@@ -15,3 +15,8 @@ inside the centered 66-unit safe zone.
 
 For icon changes, keep the SVG, launcher foreground, monochrome silhouette,
 legacy icons, and the static and animated splash vectors aligned.
+
+`popcorn-signature-wordmark.svg` is the original monoline lockup used by the
+Compose launch animation and app header. Each of the seven strokes is independently
+editable; the lowercase p, r and n use multiple path contours for their stems and
+body strokes. Keep the SVG and the paths in `PopcornSignature.kt` in sync.
