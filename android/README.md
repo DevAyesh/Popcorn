@@ -78,3 +78,10 @@ timings, reduced-motion behavior and device testing.
 
 See the [performance audit](docs/performance-audit.md) for measured packaging evidence,
 remaining limits, and the [repeatable emulator benchmark](docs/performance-bench.md).
+
+## Release and update compatibility
+
+For the protected Android release workflow, signing enrollment, versioning,
+APK certificate compatibility and Play internal testing, read
+[Android distribution and signing](docs/release-signing.md). CI debug APKs are
+not a stable signing lineage; unsigned artifacts need signing before installation.

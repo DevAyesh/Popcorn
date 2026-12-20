@@ -19,8 +19,8 @@ android {
         applicationId = "io.github.devayesh.popcorn"
         minSdk = 23
         targetSdk = 35
-        versionCode = 12
-        versionName = "3.1.0-android-preview"
+        versionCode = 13
+        versionName = "3.1.1"
     }
     // Opt-in local preview only. The clean/default APK and every release remain clear of private art.
     privateOnboardingAssets?.let { path ->
@@ -33,7 +33,7 @@ android {
     buildFeatures { compose = true }
     buildTypes {
         getByName("release") {
-            // Keep the development/debug APK unchanged. Signing remains external.
+            // Keep the development/debug APK unchanged. Signing runs only in the protected distribution workflow.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

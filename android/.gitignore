@@ -10,3 +10,14 @@ __pycache__/
 /baseline-apk/
 
 /.popcorn-private-assets/
+
+# Local signing material must never be added to the repository.
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.jks.base64
+*.keystore.base64
+*.p12.base64
+*.pfx.base64
+/dist/
