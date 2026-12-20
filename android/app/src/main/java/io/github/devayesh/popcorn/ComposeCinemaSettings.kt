@@ -47,7 +47,7 @@ import kotlin.math.sin
 internal fun ComposeCinemaSettings(
     appearance: String, folder: String?, message: String, movieCount: Int, episodeCount: Int,
     savedKey: String?, tmdb: TmdbClient, onAppearance: (String, PointF?) -> Unit, onChoose: () -> Unit,
-    onRefresh: () -> Unit, onKey: (String?) -> Unit
+    onRefresh: () -> Unit, playbackPreferences: PlaybackPreferences? = null, onKey: (String?) -> Unit
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -143,6 +143,7 @@ internal fun ComposeCinemaSettings(
         item("playback") {
             Column {
                 SettingsHeading("Playback")
+                if (playbackPreferences != null) CinemaPlaybackPreferences(playbackPreferences)
                 Text("Use Playback options while watching to adjust subtitles, audio, speed, screen fit and volume.",
                     Modifier.padding(top = 7.dp), style = scheme.bodyMedium, color = colors.onSurfaceVariant)
             }

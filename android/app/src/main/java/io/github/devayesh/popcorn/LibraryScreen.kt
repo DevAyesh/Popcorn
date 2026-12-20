@@ -100,6 +100,7 @@ internal class LibraryScreen(
     private val tmdb: TmdbClient,
     private val savedKey: () -> String?,
     private val saveKey: (String?) -> Unit,
+    private val playbackPreferences: PlaybackPreferences? = null,
 ) {
     private data class Detail(val film: Film, val series: String?, val episodes: List<Film>)
     private var darkTheme by mutableStateOf(dark)
@@ -234,7 +235,7 @@ internal class LibraryScreen(
                                                 when (route) {
                                                     LibraryPage.SETTINGS -> ComposeCinemaSettings(themePreference, state.folder, state.message,
                                                         state.films.count { !it.episode }, state.films.count { it.episode },
-                                                        key, tmdb, setAppearance, choose, refresh) { next ->
+                                                        key, tmdb, setAppearance, choose, refresh, playbackPreferences) { next ->
                                                             saveKey(next)
                                                             model.transform { it.copy(revision = it.revision + 1) }
                                                         }
