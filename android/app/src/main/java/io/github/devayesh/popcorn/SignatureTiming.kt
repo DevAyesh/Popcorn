@@ -4,6 +4,8 @@ package io.github.devayesh.popcorn
 internal object SignatureTiming {
     const val ScreenExitMillis = 100
     const val ScreenEnterMillis = 180
+    const val LensOpenMillis = 385
+    const val LensCloseMillis = 360
     const val DockMillis = 315
     const val WordmarkMillis = 670
     const val HeaderMillis = 350

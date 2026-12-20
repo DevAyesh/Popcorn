@@ -1,6 +1,7 @@
 package io.github.devayesh.popcorn
 
 import android.content.Context
+import android.content.Context.MODE_PRIVATE
 import android.net.Uri
 import android.graphics.PointF
 import androidx.compose.animation.AnimatedContent
@@ -24,15 +25,21 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,6 +105,10 @@ internal class LibraryScreen(
     private var darkTheme by mutableStateOf(dark)
     private var themePreference by mutableStateOf(appearance)
     private var brandInFlight by mutableStateOf(launchBrand)
+    private val searchHistory = CinemaSearchHistory(context.getSharedPreferences("popcorn_search", MODE_PRIVATE))
+    private var recentSearches by mutableStateOf(searchHistory.read())
+    private var searchOrigin by mutableStateOf<Offset?>(null)
+    private var wantsSearchIme by mutableStateOf(false)
     private var brandBounds by mutableStateOf<Pair<Rect, Rect>?>(null)
     val isScanning get() = model.ui.value.scanning
 
@@ -140,7 +151,20 @@ internal class LibraryScreen(
         return false
     }
 
-    private fun closeSearch() = model.transform { it.copy(search = false, query = "") }
+    private fun openSearch(origin: Offset) {
+        searchOrigin = origin.takeIf { it != Offset.Unspecified }
+        wantsSearchIme = true
+        model.transform { it.copy(search = true, query = "") }
+    }
+
+    private fun closeSearch() {
+        wantsSearchIme = false
+        model.transform { it.copy(search = false) }
+    }
+
+    private fun saveSearch() {
+        recentSearches = searchHistory.remember(model.ui.value.query)
+    }
     private fun changePage(page: LibraryPage) = model.transform { it.copy(page = page, search = false, query = "") }
     private fun openDetail(film: Film, series: String? = null, episodes: List<Film> = emptyList()) {
         details = details + Detail(film, series, episodes)
@@ -150,6 +174,8 @@ internal class LibraryScreen(
     private fun Library() {
         val state by model.ui.collectAsStateWithLifecycle()
         val configuration = LocalConfiguration.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        val focus = LocalFocusManager.current
         val useRail = configuration.screenWidthDp >= 640
         val home = rememberLazyListState()
         val movies = rememberLazyGridState()
@@ -180,67 +206,83 @@ internal class LibraryScreen(
                         ComposeCinemaDetails(detail.film, artwork, tmdb, key, resume, duration, watched,
                             onPlay = play, onBack = { back() }, seriesTitle = detail.series,
                             episodes = detail.episodes, onEpisode = { openDetail(it) })
-                    } else Row(Modifier.fillMaxSize()) {
-                        if (useRail && !state.search) {
-                            Column(Modifier.width(88.dp).fillMaxHeight().background(colors.surface)
-                                .padding(vertical = 12.dp).selectableGroup()) {
-                                LibraryPage.entries.forEach { tab ->
-                                    Destination(tab, state.page == tab, Modifier.fillMaxWidth()) { onDestination(tab) }
-                                }
-                            }
-                            VerticalDivider(color = colors.outlineVariant)
-                        }
-                        Column(Modifier.weight(1f).fillMaxHeight()) {
-                            CinemaFadeThrough(
-                                destination = state.page,
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                            ) { route ->
-                                Column(Modifier.fillMaxSize()) {
-                                    if (route != LibraryPage.SETTINGS || state.search) {
-                                        if (state.search) {
-                                            CinemaSearchField(state.query, { value -> model.transform { it.copy(query = value) } },
-                                                ::closeSearch, Modifier.fillMaxWidth())
-                                        } else TopBar(route, brandInFlight,
-                                            { bucket, word -> brandBounds = bucket to word },
-                                            onRefresh = refresh, onSearch = { model.transform { it.copy(search = true) } })
+                    } else Box(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxSize().then(
+                            if (state.search) Modifier.semantics { hideFromAccessibility() } else Modifier
+                        )) {
+                            if (useRail) {
+                                Column(Modifier.width(88.dp).fillMaxHeight().background(colors.surface)
+                                    .padding(vertical = 12.dp).selectableGroup()) {
+                                    LibraryPage.entries.forEach { tab ->
+                                        Destination(tab, state.page == tab, Modifier.fillMaxWidth()) { onDestination(tab) }
                                     }
-                                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                                        destinationState.SaveableStateProvider(if (state.search) "search" else route.name) {
-                                            when {
-                                                state.search -> CinemaBrowse(state.films, null, state.query, artwork, tmdb, key,
-                                                    resume, duration, watched, ::openDetail, state = search)
-                                                route == LibraryPage.SETTINGS -> ComposeCinemaSettings(themePreference, state.folder, state.message,
-                                                    state.films.count { !it.episode }, state.films.count { it.episode },
-                                                    key, tmdb, setAppearance, choose, refresh) { next ->
-                                                        saveKey(next)
-                                                        model.transform { it.copy(revision = it.revision + 1) }
-                                                    }
-                                                else -> LibraryRefresh(state.folder != null, state.scanning, refresh) {
-                                                    if (route == LibraryPage.HOME) CinemaHome(state.films, state.scanning, state.message,
-                                                        artwork, tmdb, key, resume, duration, watched, choose, play,
-                                                        onDetails = { openDetail(it) }, state = home)
-                                                    else Column(Modifier.fillMaxSize()) {
-                                                        if (state.message.startsWith("Could not")) {
-                                                            Text(state.message, Modifier.padding(horizontal = 18.dp, vertical = 7.dp),
-                                                                color = colors.error, style = MaterialTheme.typography.bodyMedium)
+                                }
+                                VerticalDivider(color = colors.outlineVariant)
+                            }
+                            Column(Modifier.weight(1f).fillMaxHeight()) {
+                                CinemaFadeThrough(
+                                    destination = state.page,
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                ) { route ->
+                                    Column(Modifier.fillMaxSize()) {
+                                        if (route != LibraryPage.SETTINGS) TopBar(route, brandInFlight,
+                                            { bucket, word -> brandBounds = bucket to word },
+                                            onRefresh = refresh, onSearch = ::openSearch)
+
+                                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                                            destinationState.SaveableStateProvider(route.name) {
+                                                when (route) {
+                                                    LibraryPage.SETTINGS -> ComposeCinemaSettings(themePreference, state.folder, state.message,
+                                                        state.films.count { !it.episode }, state.films.count { it.episode },
+                                                        key, tmdb, setAppearance, choose, refresh) { next ->
+                                                            saveKey(next)
+                                                            model.transform { it.copy(revision = it.revision + 1) }
                                                         }
-                                                        CinemaBrowse(state.films, route == LibraryPage.MOVIES, "", artwork, tmdb, key,
-                                                            resume, duration, watched, ::openDetail,
-                                                            state = if (route == LibraryPage.MOVIES) movies else shows, showHeading = false)
+                                                    else -> LibraryRefresh(state.folder != null, state.scanning, refresh) {
+                                                        if (route == LibraryPage.HOME) CinemaHome(state.films, state.scanning, state.message,
+                                                            artwork, tmdb, key, resume, duration, watched, choose, play,
+                                                            onDetails = { openDetail(it) }, state = home)
+                                                        else Column(Modifier.fillMaxSize()) {
+                                                            if (state.message.startsWith("Could not")) {
+                                                                Text(state.message, Modifier.padding(horizontal = 18.dp, vertical = 7.dp),
+                                                                    color = colors.error, style = MaterialTheme.typography.bodyMedium)
+                                                            }
+                                                            CinemaBrowse(state.films, route == LibraryPage.MOVIES, "", artwork, tmdb, key,
+                                                                resume, duration, watched, ::openDetail,
+                                                                state = if (route == LibraryPage.MOVIES) movies else shows, showHeading = false)
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                            }
-                            if (!useRail && !state.search) {
-                                Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
-                                    // Keep the dock measured while the splash overlays it. This also keeps
-                                    // its reservation constant, so the last library row is never obscured.
-                                    PopcornFloatingDock(state.page, onDestination, Modifier.widthIn(max = 520.dp).fillMaxWidth())
+                                if (!useRail) {
+                                    Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
+                                        // Keep the dock measured while the splash overlays it. This also keeps
+                                        // its reservation constant, so the last library row is never obscured.
+                                        PopcornFloatingDock(state.page, onDestination, Modifier.widthIn(max = 520.dp).fillMaxWidth())
+                                    }
                                 }
                             }
+                        }
+                        CinemaLensSearch(
+                            open = state.search, requestIme = wantsSearchIme, origin = searchOrigin, query = state.query,
+                            recent = recentSearches,
+                            onQuery = { value -> model.transform { it.copy(query = value.take(160)) } },
+                            onSubmit = ::saveSearch, onClearHistory = { searchHistory.clear(); recentSearches = emptyList() },
+                            onClose = ::closeSearch, onImeRequested = { wantsSearchIme = false },
+                            onClosed = { model.transform { if (it.search) it else it.copy(query = "") } },
+                            modifier = Modifier.matchParentSize(),
+                        ) {
+                            CinemaBrowse(state.films, null, state.query, artwork, tmdb, key, resume, duration, watched,
+                                onDetails = { film, series, episodes ->
+                                    saveSearch()
+                                    keyboard?.hide()
+                                    focus.clearFocus()
+                                    openDetail(film, series, episodes)
+                                },
+                                state = search)
                         }
                     }
                 }
@@ -253,8 +295,9 @@ internal class LibraryScreen(
 @Composable
 private fun TopBar(
     page: LibraryPage, brandHidden: Boolean, onBrandBounds: (Rect, Rect) -> Unit,
-    onRefresh: () -> Unit, onSearch: () -> Unit,
+    onRefresh: () -> Unit, onSearch: (Offset) -> Unit,
 ) {
+    var searchCenter by remember { mutableStateOf(Offset.Unspecified) }
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (page == LibraryPage.HOME) {
             Box(Modifier.weight(1f)) { PopcornBrandHeader(onBounds = onBrandBounds, hidden = brandHidden) }
@@ -265,7 +308,8 @@ private fun TopBar(
         IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
             Icon(painterResource(R.drawable.cinema_refresh), "Refresh library", Modifier.size(22.dp))
         }
-        IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
+        IconButton(onClick = { onSearch(searchCenter) }, modifier = Modifier.size(48.dp)
+            .onGloballyPositioned { searchCenter = it.boundsInRoot().center }) {
             Icon(painterResource(R.drawable.cinema_search), "Search", Modifier.size(24.dp))
         }
     }
