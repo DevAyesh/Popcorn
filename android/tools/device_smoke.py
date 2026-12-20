@@ -1189,8 +1189,11 @@ def nested_playback_pass():
     settle_paused()
     first = seek_fraction(.20)
     play_control("Next episode")
-    must("S02E01", "Season 2, Episode 1", "Season 2 · Episode 1", contains=True)
+    # The new item autoplays and the controls auto-hide before UIAutomator
+    # reaches an idle hierarchy. Pause the actual player before matching the
+    # new byline, which the recording shows is correct while controls are shown.
     settle_paused()
+    must("S02E01", "Season 2, Episode 1", "Season 2 · Episode 1", contains=True)
     second = seek_fraction(.44)
     if second - first < 8:
         raise RuntimeError("Episode seek fixtures did not use distinguishable positions")
@@ -1336,6 +1339,9 @@ def aspect_fixture_pass():
         record_result("not_captured", "Four player aspect-ratio renders", "ffmpeg is unavailable on this test runner")
         return
     directory = "PopcornAspectQA"
+    # Select a child of the last granted tree through the real SAF picker.
+    # Stage these only after the TV assertions to keep the TV counts exact.
+    fixture_path = f"PopcornQA/PopcornNestedQA/{directory}"
     cases = {"Wide HD": (320, 180), "Classic Four Three": (320, 240),
              "Cinema Scope": (384, 160), "Vertical Video": (180, 320)}
     with TemporaryDirectory() as tmp:
@@ -1359,7 +1365,7 @@ def aspect_fixture_pass():
                             "-movflags", "+faststart", str(target)],
                            check=True, timeout=30)
             media[name] = target.read_bytes()
-        push_media(media, directory)
+        push_media(media, fixture_path)
     click("Settings tab")
     choose_media_folder(directory)
     for title in cases:
